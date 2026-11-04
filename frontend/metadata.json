@@ -1,0 +1,6 @@
+{
+  "name": "Meri Comic",
+  "description": "AI Comic Studio for generating, editing, and publishing multi-page comics.",
+  "requestFramePermissions": [],
+  "majorCapabilities": ["MAJOR_CAPABILITY_SERVER_SIDE_GEMINI_API"]
+}

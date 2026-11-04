@@ -1,0 +1,150 @@
+@import "tailwindcss";
+
+@layer base {
+  :root {
+    --paper: #FFFDF7;
+    --surface: #FFFFFF;
+    --recessed: #F3EFE4;
+    --ink: #252238;
+    --ink-muted: #5F5B70;
+    --accent: #FFD447;
+  }
+
+  body {
+    font-family: 'Manrope', -apple-system, BlinkMacSystemFont, 'Segoe UI', Roboto, sans-serif;
+    background-color: #FFFDF7;
+    color: #252238;
+  }
+
+  *:focus-visible {
+    outline: 2px solid #252238 !important;
+    outline-offset: 2px !important;
+  }
+
+  @media (prefers-reduced-motion: reduce) {
+    *, ::before, ::after {
+      animation-duration: 0.01ms !important;
+      animation-iteration-count: 1 !important;
+      transition-duration: 0.01ms !important;
+      scroll-behavior: auto !important;
+    }
+  }
+}
+
+.font-urdu {
+  font-family: 'Noto Nastaliq Urdu', serif;
+  line-height: 2.3;
+}
+
+/* Comic ink structural styles */
+.ink-border {
+  border: 2px solid #252238;
+}
+
+.ink-border-b {
+  border-bottom: 2px solid #252238;
+}
+
+.ink-border-t {
+  border-top: 2px solid #252238;
+}
+
+.ink-border-r {
+  border-right: 2px solid #252238;
+}
+
+.ink-border-l {
+  border-left: 2px solid #252238;
+}
+
+.shadow-ink {
+  box-shadow: 4px 4px 0px 0px #252238;
+}
+
+.shadow-ink-sm {
+  box-shadow: 2px 2px 0px 0px #252238;
+}
+
+/* Primary ink action button */
+.btn-primary-ink {
+  background-color: #FFD447;
+  color: #252238;
+  border: 2px solid #252238;
+  box-shadow: 4px 4px 0px 0px #252238;
+  font-weight: 700;
+  border-radius: 4px;
+  transition: transform 150ms ease-out, box-shadow 150ms ease-out;
+}
+
+.btn-primary-ink:hover:not(:disabled) {
+  transform: translate(-1px, -1px);
+  box-shadow: 5px 5px 0px 0px #252238;
+}
+
+.btn-primary-ink:active:not(:disabled) {
+  transform: translate(2px, 2px);
+  box-shadow: 2px 2px 0px 0px #252238;
+}
+
+/* Halftone dots (only used inside artwork and empty state graphics) */
+.halftone-pattern {
+  background-image: radial-gradient(circle, #252238 18%, transparent 19%);
+  background-size: 8px 8px;
+}
+
+.halftone-light {
+  background-image: radial-gradient(circle, rgba(37, 34, 56, 0.25) 15%, transparent 16%);
+  background-size: 6px 6px;
+}
+
+/* Comic speech bubbles with genuine arrow pointers */
+.speech-bubble {
+  position: relative;
+  background: #FFFFFF;
+  border: 2px solid #252238;
+  border-radius: 4px;
+}
+
+.speech-bubble-bottom-pointer::after {
+  content: '';
+  position: absolute;
+  bottom: -9px;
+  left: 24px;
+  width: 0;
+  height: 0;
+  border-left: 8px solid transparent;
+  border-right: 8px solid transparent;
+  border-top: 8px solid #FFFFFF;
+  z-index: 2;
+}
+
+.speech-bubble-bottom-pointer::before {
+  content: '';
+  position: absolute;
+  bottom: -12px;
+  left: 22px;
+  width: 0;
+  height: 0;
+  border-left: 10px solid transparent;
+  border-right: 10px solid transparent;
+  border-top: 10px solid #252238;
+  z-index: 1;
+}
+
+/* Narration caption box */
+.narration-box {
+  background-color: #FFFDF7;
+  border: 2px solid #252238;
+  border-radius: 2px;
+}
+
+/* Ink skeleton shimmer using opacity only */
+@keyframes ink-shimmer {
+  0% { opacity: 0.35; }
+  50% { opacity: 0.85; }
+  100% { opacity: 0.35; }
+}
+
+.animate-ink-shimmer {
+  animation: ink-shimmer 1.8s ease-in-out infinite;
+}
