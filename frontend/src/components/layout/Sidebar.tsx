@@ -17,7 +17,7 @@ import {
 } from 'lucide-react';
 import { User } from '../../types/comic';
 
-export type NavTab = 'dashboard' | 'my-comics' | 'create' | 'explore' | 'profile';
+export type NavTab = 'dashboard' | 'my-comics' | 'create' | 'explore' | 'profile' | 'subscription';
 
 interface SidebarProps {
   currentTab: NavTab;
@@ -44,6 +44,7 @@ export const Sidebar: React.FC<SidebarProps> = ({
     { id: 'create', label: 'Create Comic', icon: <Plus className="w-5 h-5" />, isAccent: true },
     { id: 'explore', label: 'Explore Comics', icon: <Compass className="w-5 h-5" /> },
     { id: 'profile', label: 'Profile & Settings', icon: <UserIcon className="w-5 h-5" /> },
+    { id: 'subscription', label: 'Subscription & Credits', icon: <Coins className="w-5 h-5" /> },
   ];
 
   const handleNavClick = (tab: NavTab) => {

@@ -16,6 +16,12 @@ import { ComicProject } from '../../types/comic';
 import { SpeechBubbleOverlay } from '../editor/SpeechBubbleOverlay';
 import { InkButton } from '../common/InkButton';
 
+const PanelArtwork: React.FC<{ panel: ComicProject['pages'][number]['panels'][number] }> = ({ panel }) => panel.imageUrl ? (
+  <img src={panel.imageUrl} alt="" className="w-full h-full object-cover" />
+) : (
+  <div className="w-full h-full flex items-center justify-center bg-[#F3EFE4] text-[10px] font-black uppercase text-[#5F5B70]">Artwork pending</div>
+);
+
 interface ComicReaderModalProps {
   comic: ComicProject;
   onClose: () => void;
@@ -125,7 +131,7 @@ export const ComicReaderModal: React.FC<ComicReaderModalProps> = ({
                       key={pan.id}
                       className="flex-1 relative border-2 border-[#252238] rounded-xs bg-[#FFFFFF] overflow-hidden"
                     >
-                      <img src={pan.imageUrl} alt="" className="w-full h-full object-cover" />
+                      <PanelArtwork panel={pan} />
                       <SpeechBubbleOverlay
                         dialogue={pan.dialogue}
                         captions={pan.captions}
@@ -139,7 +145,7 @@ export const ComicReaderModal: React.FC<ComicReaderModalProps> = ({
               {currentPage.panels.length === 3 && (
                 <div className="flex-1 flex flex-col gap-3">
                   <div className="h-[48%] relative border-2 border-[#252238] rounded-xs bg-[#FFFFFF] overflow-hidden">
-                    <img src={currentPage.panels[0].imageUrl} alt="" className="w-full h-full object-cover" />
+                    <PanelArtwork panel={currentPage.panels[0]} />
                     <SpeechBubbleOverlay
                       dialogue={currentPage.panels[0].dialogue}
                       captions={currentPage.panels[0].captions}
@@ -152,7 +158,7 @@ export const ComicReaderModal: React.FC<ComicReaderModalProps> = ({
                         key={pan.id}
                         className="flex-1 relative border-2 border-[#252238] rounded-xs bg-[#FFFFFF] overflow-hidden"
                       >
-                        <img src={pan.imageUrl} alt="" className="w-full h-full object-cover" />
+                        <PanelArtwork panel={pan} />
                         <SpeechBubbleOverlay
                           dialogue={pan.dialogue}
                           captions={pan.captions}
@@ -171,7 +177,7 @@ export const ComicReaderModal: React.FC<ComicReaderModalProps> = ({
                       key={pan.id}
                       className="relative border-2 border-[#252238] rounded-xs bg-[#FFFFFF] overflow-hidden"
                     >
-                      <img src={pan.imageUrl} alt="" className="w-full h-full object-cover" />
+                      <PanelArtwork panel={pan} />
                       <SpeechBubbleOverlay
                         dialogue={pan.dialogue}
                         captions={pan.captions}
@@ -190,7 +196,7 @@ export const ComicReaderModal: React.FC<ComicReaderModalProps> = ({
                         key={pan.id}
                         className="flex-1 relative border-2 border-[#252238] rounded-xs bg-[#FFFFFF] overflow-hidden"
                       >
-                        <img src={pan.imageUrl} alt="" className="w-full h-full object-cover" />
+                        <PanelArtwork panel={pan} />
                         <SpeechBubbleOverlay
                           dialogue={pan.dialogue}
                           captions={pan.captions}
@@ -205,7 +211,7 @@ export const ComicReaderModal: React.FC<ComicReaderModalProps> = ({
                         key={pan.id}
                         className="relative border-2 border-[#252238] rounded-xs bg-[#FFFFFF] overflow-hidden"
                       >
-                        <img src={pan.imageUrl} alt="" className="w-full h-full object-cover" />
+                        <PanelArtwork panel={pan} />
                         <SpeechBubbleOverlay
                           dialogue={pan.dialogue}
                           captions={pan.captions}

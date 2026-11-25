@@ -4,52 +4,48 @@
  */
 
 import React, { useEffect, useState } from 'react';
-import { Coins, X, ArrowUpRight, ArrowDownLeft, History, Plus } from 'lucide-react';
+import { Coins, X, ArrowUpRight, ArrowDownLeft, History } from 'lucide-react';
 import { CreditTransaction, User } from '../../types/comic';
 import { comicService } from '../../services/comicService';
+import { creditService } from '../../services/creditService';
 import { InkButton } from '../common/InkButton';
 
 interface CreditSummaryModalProps {
   isOpen: boolean;
   onClose: () => void;
-  onCreditUpdated?: (newUser: User) => void;
+  onOpenSubscription?: () => void;
 }
 
 export const CreditSummaryModal: React.FC<CreditSummaryModalProps> = ({
   isOpen,
   onClose,
-  onCreditUpdated,
+  onOpenSubscription,
 }) => {
   const [user, setUser] = useState<User | null>(null);
   const [transactions, setTransactions] = useState<CreditTransaction[]>([]);
   const [loading, setLoading] = useState(true);
-  const [topUpSuccess, setTopUpSuccess] = useState(false);
 
   const loadData = async () => {
     setLoading(true);
-    const u = await comicService.getCurrentUser();
-    const tx = await comicService.getCreditHistory();
-    setUser(u);
-    setTransactions(tx);
+    try {
+      const [account, tx] = await Promise.all([creditService.getAccount(), creditService.getHistory()]);
+      const current = await comicService.getCurrentUser();
+      setUser({ ...current, availableCredits: account.balance });
+      setTransactions(tx.map((item) => ({ id: item.id, timestamp: item.created_at, amount: item.amount, type: item.amount > 0 ? 'top_up' : 'deduction', description: item.description || item.transaction_type })));
+    } catch {
+      const u = await comicService.getCurrentUser();
+      const tx = await comicService.getCreditHistory();
+      setUser(u);
+      setTransactions(tx);
+    }
     setLoading(false);
   };
 
   useEffect(() => {
     if (isOpen) {
       loadData();
-      setTopUpSuccess(false);
     }
   }, [isOpen]);
-
-  const handleTopUp = async (amount: number) => {
-    const updated = await comicService.topUpCredits(amount);
-    setUser(updated);
-    setTopUpSuccess(true);
-    const tx = await comicService.getCreditHistory();
-    setTransactions(tx);
-    if (onCreditUpdated) onCreditUpdated(updated);
-    setTimeout(() => setTopUpSuccess(false), 2500);
-  };
 
   if (!isOpen) return null;
 
@@ -103,23 +99,12 @@ export const CreditSummaryModal: React.FC<CreditSummaryModalProps> = ({
             </div>
 
             <div className="flex flex-col gap-2 shrink-0">
-              <span className="text-xs font-bold text-[#5F5B70]">Simulate Top-Up (FYP):</span>
-              <div className="flex gap-2">
-                <InkButton size="sm" variant="secondary" onClick={() => handleTopUp(20)}>
-                  +20 Credits
-                </InkButton>
-                <InkButton size="sm" variant="primary" onClick={() => handleTopUp(50)}>
-                  +50 Credits
-                </InkButton>
-              </div>
+              <span className="text-xs font-bold text-[#5F5B70]">Need more credits?</span>
+              <InkButton size="sm" variant="primary" onClick={onOpenSubscription}>
+                View plans
+              </InkButton>
             </div>
           </div>
-
-          {topUpSuccess && (
-            <div className="p-3 bg-[#FFD447]/40 border-2 border-[#252238] rounded text-xs font-bold flex items-center gap-2 text-[#252238]">
-              <Plus className="w-4 h-4" /> Credits successfully added to your account!
-            </div>
-          )}
 
           {/* Pricing Policy Breakdown */}
           <div className="border-2 border-[#252238] bg-[#F3EFE4] p-4 rounded space-y-2">

@@ -3,7 +3,7 @@
  * SPDX-License-Identifier: Apache-2.0
  */
 
-import React, { useState } from 'react';
+import React, { useEffect, useState } from 'react';
 import {
   Eye,
   EyeOff,
@@ -16,26 +16,65 @@ import {
   User as UserIcon,
   BookOpen
 } from 'lucide-react';
-import { authService } from '../../services/authService';
+import { authErrorMessage, authService, isAuthRateLimitError } from '../../services/authService';
 import { InkButton } from '../common/InkButton';
+import { validateNewPassword } from './authValidation';
 
 interface AuthViewProps {
   onSuccess: () => void;
+  initialError?: string | null;
+  recoveryMode?: boolean;
 }
 
-export const AuthView: React.FC<AuthViewProps> = ({ onSuccess }) => {
-  const [mode, setMode] = useState<'login' | 'signup' | 'forgot'>('login');
-  const [email, setEmail] = useState('hamza.tariq@seecs.edu.pk');
-  const [password, setPassword] = useState('MeriComic2026!');
-  const [displayName, setDisplayName] = useState('Hamza Tariq');
+export const AuthView: React.FC<AuthViewProps> = ({ onSuccess, initialError = null, recoveryMode = false }) => {
+  const [mode, setMode] = useState<'login' | 'signup' | 'forgot' | 'reset'>(recoveryMode ? 'reset' : 'login');
+  const [email, setEmail] = useState('');
+  const [password, setPassword] = useState('');
+  const [confirmPassword, setConfirmPassword] = useState('');
+  const [displayName, setDisplayName] = useState('');
   const [showPassword, setShowPassword] = useState(false);
   const [loading, setLoading] = useState(false);
-  const [errorMsg, setErrorMsg] = useState<string | null>(null);
+  const [errorMsg, setErrorMsg] = useState<string | null>(initialError);
   const [resetSent, setResetSent] = useState(false);
+  const [successMsg, setSuccessMsg] = useState<string | null>(null);
+  const [emailCooldownUntil, setEmailCooldownUntil] = useState<number | null>(null);
+  const [cooldownSeconds, setCooldownSeconds] = useState(0);
+  const [confirmationPending, setConfirmationPending] = useState(false);
+
+  useEffect(() => {
+    if (!emailCooldownUntil) return;
+    const update = () => {
+      const remaining = Math.max(0, Math.ceil((emailCooldownUntil - Date.now()) / 1000));
+      setCooldownSeconds(remaining);
+      if (remaining === 0) setEmailCooldownUntil(null);
+    };
+    update();
+    const timer = window.setInterval(update, 1000);
+    return () => window.clearInterval(timer);
+  }, [emailCooldownUntil]);
+
+  const startEmailCooldown = () => setEmailCooldownUntil(Date.now() + 60_000);
+
+  const requestConfirmation = async () => {
+    if (cooldownSeconds > 0) return;
+    setErrorMsg(null);
+    setLoading(true);
+    try {
+      await authService.resendConfirmation(email);
+      startEmailCooldown();
+      setSuccessMsg('Confirmation email requested. Check your inbox and spam folder.');
+    } catch (error) {
+      if (isAuthRateLimitError(error)) startEmailCooldown();
+      setErrorMsg(authErrorMessage(error, 'Unable to resend the confirmation email.'));
+    } finally {
+      setLoading(false);
+    }
+  };
 
   const handleSubmit = async (e: React.FormEvent) => {
     e.preventDefault();
     setErrorMsg(null);
+    setSuccessMsg(null);
     setLoading(true);
 
     try {
@@ -49,6 +88,7 @@ export const AuthView: React.FC<AuthViewProps> = ({ onSuccess }) => {
         await authService.login(email, password);
         onSuccess();
       } else if (mode === 'signup') {
+        if (cooldownSeconds > 0) throw new Error(`Please wait ${cooldownSeconds} seconds before requesting another email.`);
         if (!displayName.trim()) {
           throw new Error('Please provide your author display name');
         }
@@ -58,18 +98,34 @@ export const AuthView: React.FC<AuthViewProps> = ({ onSuccess }) => {
         if (password.length < 6) {
           throw new Error('Password must be at least 6 characters');
         }
-        await authService.signUp(displayName, email, password);
+        const result = await authService.signUp(displayName, email, password);
+        if (result.confirmationRequired) {
+          startEmailCooldown();
+          setConfirmationPending(true);
+          setSuccessMsg('Account created. Check your email to confirm your account before signing in.');
+        } else {
+          onSuccess();
+        }
+      } else if (mode === 'reset') {
+        const validationError = validateNewPassword(password, confirmPassword);
+        if (validationError) throw new Error(validationError);
+        await authService.updatePassword(password);
+        setSuccessMsg('Password updated successfully. Redirecting you to sign in…');
+        await new Promise((resolve) => window.setTimeout(resolve, 800));
+        await authService.logout();
         onSuccess();
       } else {
-        // Forgot password
+        if (cooldownSeconds > 0) throw new Error(`Please wait ${cooldownSeconds} seconds before requesting another email.`);
         if (!email.includes('@')) {
           throw new Error('Please enter your account email');
         }
-        await new Promise((r) => setTimeout(r, 600));
+        await authService.resetPassword(email);
+        startEmailCooldown();
         setResetSent(true);
       }
     } catch (err: any) {
-      setErrorMsg(err.message || 'Authentication failed');
+      if (isAuthRateLimitError(err)) startEmailCooldown();
+      setErrorMsg(authErrorMessage(err));
     } finally {
       setLoading(false);
     }
@@ -102,11 +158,13 @@ export const AuthView: React.FC<AuthViewProps> = ({ onSuccess }) => {
                 {mode === 'login' && 'Sign In to Workspace'}
                 {mode === 'signup' && 'Create Author Account'}
                 {mode === 'forgot' && 'Reset Password'}
+                {mode === 'reset' && 'Choose a New Password'}
               </h2>
               <p className="text-xs text-[#5F5B70] mt-1 max-w-[45ch]">
                 {mode === 'login' && 'Access your multi-page comic projects and generation quotas.'}
                 {mode === 'signup' && 'Register your FYP author profile and unlock 100 studio credits.'}
                 {mode === 'forgot' && 'Enter your email to receive recovery instructions.'}
+                {mode === 'reset' && 'Set a new password for your Meri Comic account.'}
               </p>
             </div>
 
@@ -118,15 +176,26 @@ export const AuthView: React.FC<AuthViewProps> = ({ onSuccess }) => {
               </div>
             )}
 
+            {successMsg && !resetSent && (
+              <div className="mb-4 p-3 bg-[#FFD447]/30 border-2 border-[#252238] rounded text-xs font-bold text-[#252238] flex items-center gap-2">
+                <CheckCircle2 className="w-4 h-4 shrink-0" />
+                <span>{successMsg}</span>
+              </div>
+            )}
+
             {resetSent ? (
               <div className="p-4 bg-[#FFD447]/30 border-2 border-[#252238] rounded text-xs text-[#252238] font-bold space-y-2">
                 <div className="flex items-center gap-2">
                   <CheckCircle2 className="w-4 h-4 text-[#252238]" />
-                  <span>Password recovery link dispatched (MOCK)</span>
+                  <span>Password recovery link dispatched</span>
                 </div>
                 <p className="text-[11px] font-normal text-[#5F5B70]">
                   Check {email} for verification instructions.
                 </p>
+                {cooldownSeconds > 0 && <p className="text-[11px] font-normal text-[#5F5B70]">You can request another link in {cooldownSeconds}s.</p>}
+                <InkButton size="sm" variant="primary" disabled={loading || cooldownSeconds > 0} onClick={() => void handleSubmit({ preventDefault: () => undefined } as React.FormEvent)}>
+                  Resend reset link
+                </InkButton>
                 <InkButton size="sm" variant="secondary" onClick={() => setMode('login')}>
                   Return to Sign In
                 </InkButton>
@@ -152,7 +221,7 @@ export const AuthView: React.FC<AuthViewProps> = ({ onSuccess }) => {
                   </div>
                 )}
 
-                <div>
+                {mode !== 'reset' && <div>
                   <label className="block text-xs font-black uppercase tracking-wider text-[#252238] mb-1">
                     Email Address
                   </label>
@@ -167,7 +236,7 @@ export const AuthView: React.FC<AuthViewProps> = ({ onSuccess }) => {
                       className="w-full pl-9 pr-3 py-2 bg-[#FFFDF7] border-2 border-[#252238] rounded text-xs font-bold text-[#252238]"
                     />
                   </div>
-                </div>
+                </div>}
 
                 {mode !== 'forgot' && (
                   <div>
@@ -211,6 +280,21 @@ export const AuthView: React.FC<AuthViewProps> = ({ onSuccess }) => {
                   </div>
                 )}
 
+                {mode === 'reset' && (
+                  <div>
+                    <label className="block text-xs font-black uppercase tracking-wider text-[#252238] mb-1">
+                      Confirm New Password
+                    </label>
+                    <input
+                      type="password"
+                      value={confirmPassword}
+                      onChange={(e) => setConfirmPassword(e.target.value)}
+                      required
+                      className="w-full px-3 py-2 bg-[#FFFDF7] border-2 border-[#252238] rounded text-xs font-bold text-[#252238]"
+                    />
+                  </div>
+                )}
+
                 <div className="pt-2">
                   <InkButton
                     type="submit"
@@ -226,10 +310,19 @@ export const AuthView: React.FC<AuthViewProps> = ({ onSuccess }) => {
                       ? 'Sign In to Studio'
                       : mode === 'signup'
                       ? 'Create Account'
+                      : mode === 'reset'
+                      ? 'Update Password'
                       : 'Send Reset Link'}
                   </InkButton>
                 </div>
               </form>
+            )}
+            {confirmationPending && mode === 'signup' && (
+              <div className="mt-3 text-center">
+                <InkButton size="sm" variant="secondary" disabled={loading || cooldownSeconds > 0} onClick={() => void requestConfirmation()}>
+                  {cooldownSeconds > 0 ? `Resend confirmation in ${cooldownSeconds}s` : 'Resend confirmation email'}
+                </InkButton>
+              </div>
             )}
           </div>
 
@@ -259,7 +352,7 @@ export const AuthView: React.FC<AuthViewProps> = ({ onSuccess }) => {
               </p>
             )}
             <div className="mt-2 text-[10px] text-[#5F5B70]">
-              FYP Prototype Mode • Honest Local Authentication
+              Supabase Authentication • Secure Session Handling
             </div>
           </div>
         </div>

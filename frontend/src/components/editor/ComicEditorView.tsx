@@ -15,8 +15,7 @@ import {
   Lock,
   Check,
   AlertTriangle,
-  Loader2,
-  BookOpen
+  Loader2
 } from 'lucide-react';
 import {
   ComicProject,
@@ -90,6 +89,17 @@ export const ComicEditorView: React.FC<ComicEditorViewProps> = ({
       <div className="flex-1 flex flex-col items-center justify-center p-12 bg-[#FFFDF7]">
         <Loader2 className="w-8 h-8 text-[#252238] animate-spin mb-3" />
         <span className="text-sm font-bold text-[#252238]">Loading Comic Workspace…</span>
+      </div>
+    );
+  }
+
+  if (project.pages.length === 0) {
+    return (
+      <div className="min-h-screen bg-[#FFFDF7] flex flex-col items-center justify-center p-8 text-center">
+        <AlertTriangle className="w-10 h-10 text-[#252238] mb-4" />
+        <h2 className="text-xl font-black text-[#252238]">Comic workspace is empty</h2>
+        <p className="text-sm text-[#5F5B70] max-w-md mt-2">This saved comic has no pages yet. Return to the studio and add comic content before editing.</p>
+        <InkButton className="mt-6" variant="secondary" onClick={onBackToDashboard}>Back to studio</InkButton>
       </div>
     );
   }
@@ -229,6 +239,8 @@ export const ComicEditorView: React.FC<ComicEditorViewProps> = ({
             size="sm"
             icon={project.visibility === 'public' ? <Lock className="w-3.5 h-3.5" /> : <Globe className="w-3.5 h-3.5" />}
             onClick={handleTogglePublish}
+            disabled={project.visibility !== 'public' && project.generationStatus !== 'completed'}
+            title={project.visibility !== 'public' && project.generationStatus !== 'completed' ? 'Only completed comics can be published' : undefined}
           >
             {project.visibility === 'public' ? 'Make Private' : 'Publish Comic'}
           </InkButton>

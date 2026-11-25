@@ -13,7 +13,7 @@ import {
   User
 } from './types/comic';
 import { comicService } from './services/comicService';
-import { authService, AuthState } from './services/authService';
+import { useAuth } from './providers/AuthProvider';
 import { Sidebar, NavTab } from './components/layout/Sidebar';
 import { Header } from './components/layout/Header';
 import { DashboardView } from './components/dashboard/DashboardView';
@@ -22,16 +22,17 @@ import { GenerationProgressView } from './components/generation/GenerationProgre
 import { ComicEditorView } from './components/editor/ComicEditorView';
 import { MyComicsView } from './components/library/MyComicsView';
 import { ExploreView } from './components/explore/ExploreView';
+import { PublicComicReaderPage } from './components/explore/PublicComicReaderPage';
 import { ProfileView } from './components/profile/ProfileView';
 import { AuthView } from './components/auth/AuthView';
 import { CreditSummaryModal } from './components/credits/CreditSummaryModal';
+import { SubscriptionView } from './components/subscription/SubscriptionView';
 
 export default function App() {
-  const [authState, setAuthState] = useState<AuthState>({
-    isAuthenticated: true,
-    user: null,
-    isMockAuth: true,
-  });
+  const authState = useAuth();
+  const publicComicMatch = window.location.pathname.match(/^\/public\/comics\/([^/]+)$/);
+
+  if (publicComicMatch) return <PublicComicReaderPage comicId={decodeURIComponent(publicComicMatch[1])} />;
 
   const [currentTab, setCurrentTab] = useState<NavTab>('dashboard');
   const [activeEditorProjectId, setActiveEditorProjectId] = useState<string | null>(null);
@@ -46,10 +47,8 @@ export default function App() {
   // Initialize Auth & App Data
   const refreshData = async () => {
     try {
-      const u = await comicService.getCurrentUser();
       const p = await comicService.getProjects();
       const tx = await comicService.getCreditHistory();
-      setAuthState(prev => ({ ...prev, user: u }));
       setProjects(p);
       setTransactions(tx);
     } catch (err) {
@@ -58,22 +57,17 @@ export default function App() {
   };
 
   useEffect(() => {
-    const init = async () => {
-      const session = await authService.getSession();
-      setAuthState(session);
-      await refreshData();
+    if (authState.status === 'loading') return;
+    if (authState.passwordRecovery) {
       setIsLoadingInitial(false);
-    };
-
-    init();
-
-    const unsub = authService.subscribe((state) => {
-      setAuthState(state);
-      refreshData();
-    });
-
-    return () => unsub();
-  }, []);
+      return;
+    }
+    if (!authState.isAuthenticated) {
+      setIsLoadingInitial(false);
+      return;
+    }
+    refreshData().finally(() => setIsLoadingInitial(false));
+  }, [authState.status, authState.isAuthenticated, authState.passwordRecovery]);
 
   const handleCreateComic = () => {
     setActiveEditorProjectId(null);
@@ -87,8 +81,9 @@ export default function App() {
 
   const handleDuplicateProject = async (projectId: string) => {
     try {
-      await comicService.duplicateProject(projectId);
+      const duplicate = await comicService.duplicateProject(projectId);
       await refreshData();
+      setActiveEditorProjectId(duplicate.id);
     } catch (err: any) {
       alert(err.message || 'Failed to duplicate project');
     }
@@ -124,9 +119,10 @@ export default function App() {
     }
   };
 
-  const handleGenerationStarted = (jobId: string, projectId: string) => {
-    setActiveGenerationJob({ jobId, projectId });
-    refreshData();
+  const handleComicCreated = (projectId: string) => {
+    setActiveGenerationJob(null);
+    setActiveEditorProjectId(projectId);
+    void refreshData();
   };
 
   const handleOpenEditorFromGeneration = (projectId: string) => {
@@ -136,8 +132,16 @@ export default function App() {
   };
 
   // If user is not authenticated, show Auth View
+  if (authState.passwordRecovery) {
+    return <AuthView recoveryMode initialError={authState.error} onSuccess={() => void authState.refreshSession()} />;
+  }
+
+  if (authState.status === 'loading' || isLoadingInitial) {
+    return <div className="min-h-screen bg-[#FFFDF7] flex items-center justify-center text-sm font-bold text-[#252238]">Loading your secure session…</div>;
+  }
+
   if (!authState.isAuthenticated) {
-    return <AuthView onSuccess={() => authService.getSession().then(setAuthState)} />;
+    return <AuthView initialError={authState.error} onSuccess={() => void authState.refreshSession()} />;
   }
 
   // Active Editor View (takes full window)
@@ -200,6 +204,10 @@ export default function App() {
       title: 'Profile & Settings',
       subtitle: 'Author credentials, quota allocation and demo reset controls',
     },
+    subscription: {
+      title: 'Subscription & Credits',
+      subtitle: 'Review sample plans and your backend-controlled credit history',
+    },
   }[currentTab];
 
   return (
@@ -214,7 +222,7 @@ export default function App() {
         }}
         user={authState.user}
         onOpenCredits={() => setIsCreditModalOpen(true)}
-        onLogout={() => authService.logout()}
+        onLogout={() => void authState.logout()}
         isMobileOpen={isMobileSidebarOpen}
         onCloseMobile={() => setIsMobileSidebarOpen(false)}
       />
@@ -254,7 +262,7 @@ export default function App() {
               user={authState.user}
               onOpenCredits={() => setIsCreditModalOpen(true)}
               onCancel={() => setCurrentTab('dashboard')}
-              onGenerationStarted={handleGenerationStarted}
+              onComicCreated={handleComicCreated}
             />
           )}
 
@@ -280,11 +288,13 @@ export default function App() {
           {currentTab === 'profile' && (
             <ProfileView
               user={authState.user}
-              onUserUpdated={(u) => setAuthState(prev => ({ ...prev, user: u }))}
-              onLogout={() => authService.logout()}
+              onUserUpdated={() => void authState.refreshSession()}
+              onLogout={() => void authState.logout()}
               onOpenCredits={() => setIsCreditModalOpen(true)}
             />
           )}
+
+          {currentTab === 'subscription' && <SubscriptionView onBackToStudio={() => setCurrentTab('dashboard')} />}
         </main>
       </div>
 
@@ -292,10 +302,7 @@ export default function App() {
       <CreditSummaryModal
         isOpen={isCreditModalOpen}
         onClose={() => setIsCreditModalOpen(false)}
-        onCreditUpdated={(newUser) => {
-          setAuthState(prev => ({ ...prev, user: newUser }));
-          refreshData();
-        }}
+        onOpenSubscription={() => { setIsCreditModalOpen(false); setCurrentTab('subscription'); }}
       />
     </div>
   );

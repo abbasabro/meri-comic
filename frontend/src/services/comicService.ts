@@ -11,6 +11,8 @@ import {
   ComicPage,
   ComicPanel,
   Character,
+  DialogueBubble,
+  NarrationCaption,
   CreditBreakdown,
   CreditTransaction,
   GenerationJob,
@@ -20,6 +22,8 @@ import {
 } from '../types/comic';
 import { SEED_COMICS, SEED_CURRENT_USER } from '../data/seedComics';
 import { SeedArtworks } from '../data/panelArt';
+import { comicApi } from './comicApi';
+import { contentApi } from './contentApi';
 
 const STORAGE_KEYS = {
   PROJECTS: 'meri_comic_projects_v1',
@@ -52,7 +56,6 @@ export interface IComicService {
   updateUser(updates: Partial<User>): Promise<User>;
   getCreditBreakdown(request: CostEstimateRequest): Promise<CreditBreakdown>;
   getCreditHistory(): Promise<CreditTransaction[]>;
-  topUpCredits(amount: number): Promise<User>;
   
   // Story refinement
   refineStory(request: RefineStoryRequest): Promise<RefineStoryResponse>;
@@ -60,6 +63,8 @@ export interface IComicService {
   // Projects
   getProjects(filter?: { visibility?: ProjectVisibility }): Promise<ComicProject[]>;
   getProjectById(id: string): Promise<ComicProject | null>;
+  createProject(project: Pick<ComicProject, 'title' | 'originalStory' | 'refinedStory' | 'inputLanguage' | 'dialogueLanguage' | 'genre' | 'artStyle' | 'readingDirection' | 'pageCount' | 'panelsPerPage'>): Promise<ComicProject>;
+  persistDraftContent(projectId: string, characters: Character[], pageCount: number, panelsPerPage: number[]): Promise<void>;
   saveProject(project: ComicProject): Promise<ComicProject>;
   duplicateProject(id: string): Promise<ComicProject>;
   deleteProject(id: string): Promise<boolean>;
@@ -176,22 +181,6 @@ class MockComicServiceImpl implements IComicService {
     return raw ? JSON.parse(raw) : [];
   }
 
-  async topUpCredits(amount: number): Promise<User> {
-    const user = await this.getCurrentUser();
-    user.availableCredits += amount;
-    localStorage.setItem(STORAGE_KEYS.USER, JSON.stringify(user));
-
-    const txs = await this.getCreditHistory();
-    const newTx: CreditTransaction = {
-      id: `tx_${Date.now()}`,
-      timestamp: new Date().toISOString(),
-      amount: amount,
-      type: 'top_up',
-      description: `MOCK Credit Top-up (+${amount} credits)`,
-    };
-    localStorage.setItem(STORAGE_KEYS.TRANSACTIONS, JSON.stringify([newTx, ...txs]));
-    return user;
-  }
 
   async refineStory(request: RefineStoryRequest): Promise<RefineStoryResponse> {
     // Labelled MOCK refinement
@@ -221,69 +210,64 @@ class MockComicServiceImpl implements IComicService {
   }
 
   async getProjects(filter?: { visibility?: ProjectVisibility }): Promise<ComicProject[]> {
-    const raw = localStorage.getItem(STORAGE_KEYS.PROJECTS);
-    const projects: ComicProject[] = raw ? JSON.parse(raw) : [];
-    if (filter?.visibility) {
-      return projects.filter(p => p.visibility === filter.visibility);
-    }
-    return projects;
+    return comicApi.list({ visibility: filter?.visibility });
   }
 
   async getProjectById(id: string): Promise<ComicProject | null> {
-    const projects = await this.getProjects();
-    return projects.find(p => p.id === id) || null;
+    try {
+      const project = await comicApi.get(id);
+      const characters = await contentApi.listCharacters(id);
+      const pages = await contentApi.listPages(id);
+      const hydratedPages = await Promise.all(pages.map(async (page) => {
+        const panels = await contentApi.listPanels(page.id);
+        const hydratedPanels = await Promise.all(panels.map(async (panel) => {
+          const [panelCharacters, textElements] = await Promise.all([contentApi.listPanelCharacters(panel.id), contentApi.listText(panel.id)]);
+          return {
+            id: panel.id, panelNumber: panel.panel_number, sceneDescription: panel.scene_description || '', characterIds: panelCharacters.map(character => character.id), imageUrl: '', generationStatus: panel.generation_status,
+            dialogue: textElements.filter(element => element.element_type === 'speech_bubble').map(contentApi.fromText) as DialogueBubble[],
+            captions: textElements.filter(element => element.element_type !== 'speech_bubble').map(contentApi.fromText) as NarrationCaption[],
+          };
+        }));
+        return { id: page.id, pageNumber: page.page_number, panels: hydratedPanels };
+      }));
+      return { ...project, characters, pages: hydratedPages };
+    } catch (error: any) {
+      if (error?.status === 404) return null;
+      throw error;
+    }
+  }
+
+  async persistDraftContent(projectId: string, characters: Character[], pageCount: number, panelsPerPage: number[]): Promise<void> {
+    const createdCharacters = await Promise.all(characters.map(character => contentApi.createCharacter(projectId, character)));
+    void createdCharacters;
+    for (let pageNumber = 1; pageNumber <= pageCount; pageNumber += 1) {
+      const page = await contentApi.createPage(projectId, pageNumber);
+      for (let panelNumber = 1; panelNumber <= panelsPerPage[pageNumber - 1]; panelNumber += 1) {
+        await contentApi.createPanel(page.id, panelNumber);
+      }
+    }
+  }
+
+  async createProject(project: Pick<ComicProject, 'title' | 'originalStory' | 'refinedStory' | 'inputLanguage' | 'dialogueLanguage' | 'genre' | 'artStyle' | 'readingDirection' | 'pageCount' | 'panelsPerPage'>): Promise<ComicProject> {
+    return comicApi.create(project);
   }
 
   async saveProject(project: ComicProject): Promise<ComicProject> {
-    const projects = await this.getProjects();
-    const now = new Date().toISOString();
-    const updatedProject = {
-      ...project,
-      updatedAt: now,
-      lastSavedAt: now,
-    };
-    const index = projects.findIndex(p => p.id === project.id);
-    if (index >= 0) {
-      projects[index] = updatedProject;
-    } else {
-      projects.unshift(updatedProject);
-    }
-    localStorage.setItem(STORAGE_KEYS.PROJECTS, JSON.stringify(projects));
-    return updatedProject;
+    const updated = await comicApi.update(project.id, project);
+    return { ...project, ...updated, characters: project.characters, pages: project.pages, lastSavedAt: updated.updatedAt };
   }
 
   async duplicateProject(id: string): Promise<ComicProject> {
-    const original = await this.getProjectById(id);
-    if (!original) throw new Error('Project not found to duplicate');
-
-    const copy: ComicProject = {
-      ...original,
-      id: `comic_copy_${Date.now()}`,
-      title: `${original.title} (Copy)`,
-      createdAt: new Date().toISOString(),
-      updatedAt: new Date().toISOString(),
-      visibility: 'private',
-      generationStatus: original.generationStatus === 'completed' ? 'completed' : 'draft',
-    };
-
-    const projects = await this.getProjects();
-    projects.unshift(copy);
-    localStorage.setItem(STORAGE_KEYS.PROJECTS, JSON.stringify(projects));
-    return copy;
+    return comicApi.duplicate(id);
   }
 
   async deleteProject(id: string): Promise<boolean> {
-    const projects = await this.getProjects();
-    const filtered = projects.filter(p => p.id !== id);
-    localStorage.setItem(STORAGE_KEYS.PROJECTS, JSON.stringify(filtered));
+    await comicApi.delete(id);
     return true;
   }
 
   async setProjectVisibility(id: string, visibility: ProjectVisibility): Promise<ComicProject> {
-    const project = await this.getProjectById(id);
-    if (!project) throw new Error('Project not found');
-    project.visibility = visibility;
-    return this.saveProject(project);
+    return comicApi.updateVisibility(id, visibility);
   }
 
   async startGenerationJob(project: ComicProject): Promise<GenerationJob> {

@@ -15,7 +15,7 @@ interface CreateWizardProps {
   user: User | null;
   onOpenCredits: () => void;
   onCancel: () => void;
-  onGenerationStarted: (jobId: string, projectId: string) => void;
+  onComicCreated: (projectId: string) => void;
 }
 
 const WIZARD_DRAFT_KEY = 'meri_comic_wizard_draft_v1';
@@ -24,7 +24,7 @@ export const CreateWizard: React.FC<CreateWizardProps> = ({
   user,
   onOpenCredits,
   onCancel,
-  onGenerationStarted,
+  onComicCreated,
 }) => {
   const [currentStep, setCurrentStep] = useState<1 | 2 | 3 | 4>(1);
   const [isSubmitting, setIsSubmitting] = useState(false);
@@ -77,17 +77,18 @@ export const CreateWizard: React.FC<CreateWizardProps> = ({
     { num: 4, label: 'Review & Quota' },
   ];
 
-  const handleStartGeneration = async () => {
+  const handleCreateDraft = async () => {
     if (isSubmitting) return;
     setIsSubmitting(true);
     try {
-      const fullProject: ComicProject = {
-        id: `comic_${Date.now()}_${Math.random().toString(36).substring(2, 6)}`,
-        ownerId: user?.id || 'usr_temp',
-        ownerName: user?.displayName || 'Author',
+      const originalStory = draft.originalStory?.trim() || '';
+      if (!originalStory) {
+        throw new Error('Please provide a story outline before saving the comic draft.');
+      }
+      const fullProject: Pick<ComicProject, 'title' | 'originalStory' | 'refinedStory' | 'inputLanguage' | 'dialogueLanguage' | 'genre' | 'artStyle' | 'readingDirection' | 'pageCount' | 'panelsPerPage'> = {
         title: draft.title?.trim() || 'Untitled Comic Project',
-        originalStory: draft.originalStory || '',
-        refinedStory: draft.refinedStory || draft.originalStory || '',
+        originalStory,
+        refinedStory: draft.refinedStory?.trim() || originalStory,
         inputLanguage: draft.inputLanguage || 'english',
         dialogueLanguage: draft.dialogueLanguage || 'english',
         genre: draft.genre || 'Horror',
@@ -95,21 +96,15 @@ export const CreateWizard: React.FC<CreateWizardProps> = ({
         readingDirection: draft.readingDirection || 'ltr',
         pageCount: draft.pageCount || 3,
         panelsPerPage: draft.panelsPerPage || [2, 4, 3],
-        characters: draft.characters || [],
-        pages: [],
-        visibility: 'private',
-        generationStatus: 'queued',
-        estimatedCredits: 0,
-        createdAt: new Date().toISOString(),
-        updatedAt: new Date().toISOString(),
       };
 
-      const job = await comicService.startGenerationJob(fullProject);
+      const created = await comicService.createProject(fullProject);
+      await comicService.persistDraftContent(created.id, draft.characters || [], fullProject.pageCount, fullProject.panelsPerPage);
       // Clear draft on successful submission
       localStorage.removeItem(WIZARD_DRAFT_KEY);
-      onGenerationStarted(job.jobId, fullProject.id);
+      onComicCreated(created.id);
     } catch (err: any) {
-      alert(err.message || 'Failed to submit generation job');
+      alert(`Comic could not be saved: ${err.message || 'Failed to save comic draft'}`);
     } finally {
       setIsSubmitting(false);
     }
@@ -215,7 +210,7 @@ export const CreateWizard: React.FC<CreateWizardProps> = ({
         <StepReview
           projectDraft={draft}
           user={user}
-          onGenerate={handleStartGeneration}
+          onGenerate={handleCreateDraft}
           onPrev={() => setCurrentStep(3)}
           isGenerating={isSubmitting}
           onOpenCredits={onOpenCredits}

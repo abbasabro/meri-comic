@@ -3,7 +3,7 @@
  * SPDX-License-Identifier: Apache-2.0
  */
 
-import React, { useState } from 'react';
+import React, { useEffect, useState } from 'react';
 import {
   Search,
   BookOpen,
@@ -16,23 +16,40 @@ import { ComicProject } from '../../types/comic';
 import { ComicReaderModal } from './ComicReaderModal';
 import { InkButton } from '../common/InkButton';
 import { Badge } from '../common/Badge';
+import { comicApi } from '../../services/comicApi';
 
 interface ExploreViewProps {
-  comics: ComicProject[];
+  comics?: ComicProject[];
   onOpenInEditor?: (id: string) => void;
 }
 
 export const ExploreView: React.FC<ExploreViewProps> = ({
-  comics,
+  comics = [],
   onOpenInEditor,
 }) => {
   const [searchQuery, setSearchQuery] = useState('');
   const [selectedGenre, setSelectedGenre] = useState<string>('all');
   const [selectedLanguage, setSelectedLanguage] = useState<string>('all');
   const [readingComic, setReadingComic] = useState<ComicProject | null>(null);
+  const [remoteComics, setRemoteComics] = useState<ComicProject[]>([]);
+  const [loading, setLoading] = useState(true);
+  const [error, setError] = useState<string | null>(null);
 
-  // Backend permission rule: Only published comics are accessible in explore
-  const publicComics = comics.filter((c) => c.visibility === 'public');
+  useEffect(() => {
+    let active = true;
+    setLoading(true);
+    comicApi.explore({ search: searchQuery, genre: selectedGenre }).then((items) => {
+      if (active) { setRemoteComics(items); setError(null); }
+    }).catch((err: any) => { if (active) setError(err?.message || 'Unable to load public comics'); })
+      .finally(() => { if (active) setLoading(false); });
+    return () => { active = false; };
+  }, [searchQuery, selectedGenre]);
+
+  const publicComics = remoteComics.length || loading || error ? remoteComics : comics.filter((c) => c.visibility === 'public' && c.generationStatus === 'completed');
+  const openReader = async (comic: ComicProject) => {
+    try { setReadingComic(await comicApi.getPublic(comic.id)); }
+    catch (err: any) { setError(err?.message || 'Unable to open this public comic'); }
+  };
 
   const filteredComics = publicComics.filter((c) => {
     const matchesSearch =
@@ -107,7 +124,11 @@ export const ExploreView: React.FC<ExploreViewProps> = ({
         </div>
       </div>
 
-      {filteredComics.length === 0 ? (
+      {loading ? (
+        <div className="p-12 text-center bg-[#FFFFFF] border-2 border-[#252238] rounded"><p className="text-sm font-bold text-[#252238]">Loading public comics…</p></div>
+      ) : error ? (
+        <div className="p-12 text-center bg-[#FFFFFF] border-2 border-[#252238] rounded"><p className="text-sm font-bold text-[#252238]">{error}</p></div>
+      ) : filteredComics.length === 0 ? (
         <div className="p-12 text-center bg-[#FFFFFF] border-2 border-[#252238] rounded">
           <p className="text-sm font-bold text-[#252238]">No published comics found matching criteria.</p>
         </div>
@@ -123,7 +144,7 @@ export const ExploreView: React.FC<ExploreViewProps> = ({
               <div className="bg-[#FFFFFF] border-2 border-[#252238] shadow-[4px_4px_0px_#252238] rounded p-6 sm:p-8 flex flex-col md:flex-row gap-8 items-start">
                 {/* Large Featured Cover */}
                 <div
-                  onClick={() => setReadingComic(featuredComic)}
+                  onClick={() => void openReader(featuredComic)}
                   className="w-full md:w-72 aspect-[3/4] bg-[#F3EFE4] border-2 border-[#252238] rounded-xs shrink-0 overflow-hidden relative shadow-[4px_4px_0px_#252238] cursor-pointer group"
                 >
                   {featuredComic.coverImageUrl ? (
@@ -182,7 +203,7 @@ export const ExploreView: React.FC<ExploreViewProps> = ({
                       variant="primary"
                       size="md"
                       icon={<BookOpen className="w-4 h-4" />}
-                      onClick={() => setReadingComic(featuredComic)}
+                      onClick={() => void openReader(featuredComic)}
                     >
                       Read Comic Book
                     </InkButton>
@@ -216,7 +237,7 @@ export const ExploreView: React.FC<ExploreViewProps> = ({
                     className="bg-[#FFFFFF] border-2 border-[#252238] rounded shadow-[2px_2px_0px_#252238] overflow-hidden flex flex-col justify-between group"
                   >
                     <div
-                      onClick={() => setReadingComic(comic)}
+                      onClick={() => void openReader(comic)}
                       className="aspect-[3/4] bg-[#F3EFE4] border-b-2 border-[#252238] relative cursor-pointer overflow-hidden"
                     >
                       {comic.coverImageUrl ? (
@@ -240,7 +261,7 @@ export const ExploreView: React.FC<ExploreViewProps> = ({
                     <div className="p-3 space-y-2 flex-1 flex flex-col justify-between">
                       <div>
                         <h4
-                          onClick={() => setReadingComic(comic)}
+                          onClick={() => void openReader(comic)}
                           className="font-black text-xs text-[#252238] hover:underline cursor-pointer truncate"
                         >
                           {comic.title}
@@ -254,7 +275,7 @@ export const ExploreView: React.FC<ExploreViewProps> = ({
                         size="sm"
                         variant="secondary"
                         className="w-full"
-                        onClick={() => setReadingComic(comic)}
+                        onClick={() => void openReader(comic)}
                       >
                         Read
                       </InkButton>

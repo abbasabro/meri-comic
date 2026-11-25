@@ -62,7 +62,8 @@ export const StepReview: React.FC<StepReviewProps> = ({
     fetchCost();
   }, [projectDraft]);
 
-  const hasSufficient = estimate ? estimate.availableBalance >= estimate.totalEstimated : true;
+  // Phase 3C.1 only persists the comic draft. Credit reservation starts with generation in a later phase.
+  const hasSufficient = true;
   const totalPanels = (projectDraft.panelsPerPage || []).reduce((a, b) => a + b, 0);
 
   return (
@@ -143,10 +144,10 @@ export const StepReview: React.FC<StepReviewProps> = ({
       <div className="bg-[#FFFFFF] border-2 border-[#252238] shadow-[4px_4px_0px_#252238] rounded p-6 sm:p-8 space-y-6">
         <div className="flex items-center justify-between">
           <span className="text-xs font-black uppercase tracking-wider text-[#5F5B70]">
-            Focal Point • Studio Quota & Dispatch
+            Focal Point • Draft Review
           </span>
           <span className="text-xs font-bold text-[#5F5B70]">
-            Backend Verified Quota (MOCK)
+            Generation and credits are handled in a later phase
           </span>
         </div>
 
@@ -184,7 +185,7 @@ export const StepReview: React.FC<StepReviewProps> = ({
             <Coins className="w-5 h-5 text-[#252238]" />
             <div>
               <div className="text-xs font-bold text-[#5F5B70]">Your Studio Balance</div>
-              <div className="text-lg font-black text-[#252238]">
+                <div className="text-lg font-black text-[#252238]">
                 {user?.availableCredits ?? 0} Credits
               </div>
             </div>
@@ -209,7 +210,7 @@ export const StepReview: React.FC<StepReviewProps> = ({
         {/* Generate Action Button */}
         <div className="pt-2 flex flex-col sm:flex-row items-center justify-between gap-4">
           <p className="text-xs text-[#5F5B70] max-w-[45ch]">
-            Starting generation launches an autonomous rendering job across all panels. You can monitor live progress or cancel before inking begins.
+            This saves the story and comic settings as a private draft. Character and panel records will be connected in later phases.
           </p>
 
           <InkButton
@@ -220,7 +221,7 @@ export const StepReview: React.FC<StepReviewProps> = ({
             onClick={onGenerate}
             disabled={isGenerating || !hasSufficient || loadingCost}
           >
-            {isGenerating ? 'Submitting Job…' : 'Generate Comic'}
+            {isGenerating ? 'Saving Draft…' : 'Save Comic Draft'}
           </InkButton>
         </div>
       </div>
