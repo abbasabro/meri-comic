@@ -24,12 +24,25 @@ def _not_found() -> AppError:
     return AppError("comic_not_found", "Comic not found", status_code=404)
 
 
+def _assert_mutable(comic: dict) -> None:
+    active = comic.get("status") in ("queued", "processing")
+    # Published regeneration intentionally retains completed/public state, so
+    # comic.status alone no longer identifies every active generation job.
+    if not active and comic.get("visibility") == "public":
+        try:
+            active = bool(db.table("generation_jobs").select("id").eq("comic_id", str(comic["id"])).in_("status", ["queued", "processing"]).limit(1).execute().data)
+        except Exception:
+            raise AppError("generation_state_unavailable", "Unable to verify active generation work. Try again before editing.", 503) from None
+    if active:
+        raise AppError("generation_active", "Wait for the active generation job before modifying this comic.", 409)
+
+
 def _get_owned(comic_id: UUID, user: AuthenticatedUser) -> dict:
     try:
         response = db.table("comics").select("*").eq("id", str(comic_id)).eq("owner_id", str(user.id)).maybe_single().execute()
     except Exception as exc:
         raise AppError("comic_read_failed", "Unable to retrieve comic", status_code=500) from exc
-    row = _row(response.data)
+    row = _row(getattr(response, "data", None))
     if not row:
         raise _not_found()
     return row
@@ -43,7 +56,7 @@ def create_comic(payload: ComicCreate, user: AuthenticatedUser = Depends(get_cur
         response = db.table("comics").insert(values).select("*").maybe_single().execute()
     except Exception as exc:
         raise AppError("comic_create_failed", "Unable to create comic", status_code=500) from exc
-    row = _row(response.data)
+    row = _row(getattr(response, "data", None))
     if not row:
         raise AppError("comic_create_failed", "Unable to create comic", status_code=500)
     return ComicResponse.model_validate(row)
@@ -66,7 +79,7 @@ def list_comics(
         response = query.order("updated_at", desc=True).range((page - 1) * page_size, page * page_size - 1).execute()
     except Exception as exc:
         raise AppError("comic_list_failed", "Unable to list comics", status_code=500) from exc
-    rows = response.data or []
+    rows = getattr(response, "data", None) or []
     return ComicListResponse(items=[ComicResponse.model_validate(row) for row in rows], page=page, page_size=page_size, total=getattr(response, "count", None))
 
 
@@ -84,7 +97,7 @@ def duplicate_comic(comic_id: UUID, user: AuthenticatedUser = Depends(get_curren
         if "P0002" in str(exc) or "source comic not found" in str(exc).lower():
             raise _not_found() from exc
         raise AppError("comic_duplicate_failed", "Unable to duplicate comic", status_code=500) from exc
-    new_id = response.data
+    new_id = getattr(response, "data", None)
     if isinstance(new_id, list):
         new_id = new_id[0] if new_id else None
     if isinstance(new_id, dict):
@@ -95,7 +108,7 @@ def duplicate_comic(comic_id: UUID, user: AuthenticatedUser = Depends(get_curren
         duplicated = db.table("comics").select("*").eq("id", str(new_id)).eq("owner_id", str(user.id)).maybe_single().execute()
     except Exception as exc:
         raise AppError("comic_duplicate_failed", "Unable to retrieve duplicated comic", status_code=500) from exc
-    row = _row(duplicated.data)
+    row = _row(getattr(duplicated, "data", None))
     if not row:
         raise AppError("comic_duplicate_failed", "Unable to retrieve duplicated comic", status_code=500)
     return ComicResponse.model_validate(row)
@@ -106,6 +119,7 @@ def update_visibility(comic_id: UUID, payload: ComicVisibilityUpdate, user: Auth
     existing = _get_owned(comic_id, user)
     if payload.visibility == ComicVisibility.public and existing.get("status") != ComicStatus.completed.value:
         raise AppError("comic_not_publishable", "Only completed comics can be published", status_code=409)
+    _assert_mutable(existing)
     values = {
         "visibility": payload.visibility.value,
         "published_at": datetime.now(timezone.utc).isoformat() if payload.visibility == ComicVisibility.public else None,
@@ -114,7 +128,7 @@ def update_visibility(comic_id: UUID, payload: ComicVisibilityUpdate, user: Auth
         response = db.table("comics").update(values).eq("id", str(comic_id)).eq("owner_id", str(user.id)).select("*").maybe_single().execute()
     except Exception as exc:
         raise AppError("comic_visibility_update_failed", "Unable to update comic visibility", status_code=500) from exc
-    row = _row(response.data)
+    row = _row(getattr(response, "data", None))
     if not row:
         raise _not_found()
     return ComicResponse.model_validate(row)
@@ -123,6 +137,7 @@ def update_visibility(comic_id: UUID, payload: ComicVisibilityUpdate, user: Auth
 @router.patch("/{comic_id}", response_model=ComicResponse)
 def update_comic(comic_id: UUID, payload: ComicUpdate, user: AuthenticatedUser = Depends(get_current_user)) -> ComicResponse:
     existing = _get_owned(comic_id, user)
+    _assert_mutable(existing)
     changes = payload.model_dump(exclude_unset=True, mode="json")
     if any(key != "refined_story" and value is None for key, value in changes.items()):
         raise AppError("invalid_comic_update", "Editable comic fields cannot be null", status_code=422)
@@ -136,7 +151,7 @@ def update_comic(comic_id: UUID, payload: ComicUpdate, user: AuthenticatedUser =
         response = db.table("comics").update(validated.model_dump(mode="json")).eq("id", str(comic_id)).eq("owner_id", str(user.id)).select("*").maybe_single().execute()
     except Exception as exc:
         raise AppError("comic_update_failed", "Unable to update comic", status_code=500) from exc
-    row = _row(response.data)
+    row = _row(getattr(response, "data", None))
     if not row:
         raise _not_found()
     return ComicResponse.model_validate(row)
@@ -144,7 +159,8 @@ def update_comic(comic_id: UUID, payload: ComicUpdate, user: AuthenticatedUser =
 
 @router.delete("/{comic_id}", status_code=status.HTTP_204_NO_CONTENT)
 def delete_comic(comic_id: UUID, user: AuthenticatedUser = Depends(get_current_user)) -> None:
-    _get_owned(comic_id, user)
+    existing = _get_owned(comic_id, user)
+    _assert_mutable(existing)
     try:
         db.table("comics").delete().eq("id", str(comic_id)).eq("owner_id", str(user.id)).execute()
     except Exception as exc:

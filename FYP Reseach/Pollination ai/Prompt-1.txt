@@ -1,0 +1,112 @@
+# AI COMIC GENERATION — STANDARD MODEL EVALUATION PROMPT
+
+## Project: The Lost Robot
+**Genre:** Adventure / Science Fiction  
+**Number of Panels:** 6  
+**Art Style:** Modern colorful comic book illustration  
+**Language:** English
+
+### 1. Main Objective
+
+Generate a complete six-panel comic page based on the story provided below.
+
+The comic should look like a professionally illustrated graphic novel, with consistent characters, visually connected scenes, expressive emotions, clear storytelling and attractive comic layouts.
+
+### 2. Character Descriptions
+
+**Character 1: Alex**
+- Age: 19 years
+- Appearance: Young male character with short black hair and brown eyes.
+- Clothing: Red hoodie, blue jeans and white sneakers.
+- Personality: Curious, brave and friendly.
+- Important: Maintain exactly the same facial features, hairstyle, clothing and body proportions in every panel.
+
+**Character 2: Robo**
+- Appearance: Small, friendly, futuristic robot.
+- Body: White and blue metallic body.
+- Eyes: Two large glowing blue eyes.
+- Special feature: A small yellow antenna on its head.
+- Personality: Innocent, intelligent and helpful.
+- Important: Keep its design, colors, proportions and features identical throughout all panels.
+
+### 3. Storyline
+
+**Title: THE LOST ROBOT**
+
+Panel 1 — The Discovery:
+Alex is walking through a quiet city park in the evening. He notices a small robot sitting beside a tree. Alex looks surprised and curious.
+
+Dialogue:
+Alex: "Hey! Are you lost?"
+
+Panel 2 — The First Meeting:
+Alex approaches Robo. The robot looks up at him with its glowing blue eyes. The environment remains the same.
+
+Dialogue:
+Robo: "I... I can't find my home."
+
+Panel 3 — The Problem:
+Robo shows Alex a holographic map with a flashing location marker. Alex carefully examines the map.
+
+Dialogue:
+Alex: "Don't worry. I'll help you!"
+
+Panel 4 — The Journey:
+Alex and Robo walk through a futuristic city street at sunset. Colorful buildings and glowing signs appear in the background.
+
+Dialogue:
+Robo: "My home is beyond that bridge!"
+
+Panel 5 — The Reunion:
+They arrive at a futuristic robot station. Robo recognizes its home and becomes excited. Alex looks happy.
+
+Dialogue:
+Robo: "That's my home!"
+
+Panel 6 — The Happy Ending:
+Robo waves goodbye to Alex outside the robot station. Alex smiles and waves back. The scene has a warm sunset atmosphere.
+
+Dialogue:
+Alex: "Take care, little friend!"
+
+Robo: "Thank you, Alex!"
+
+### 4. Visual and Artistic Requirements
+
+- Use a modern, colorful comic book illustration style.
+- Use clean, bold outlines and detailed cartoon shading.
+- Use vibrant but balanced colors.
+- Maintain consistent character designs across all six panels.
+- Use expressive facial expressions and natural body language.
+- Use cinematic camera angles and interesting compositions.
+- Make each panel visually connected to the previous panel.
+- Include clearly separated comic panels with professional borders.
+- Use speech bubbles with readable English dialogue.
+- Ensure that speech bubbles point toward the correct speaking character.
+- Keep the story easy to understand without additional explanations.
+- Maintain continuity in lighting, environment and character appearance.
+
+### 5. Output Requirements
+
+Generate ONE complete comic page containing exactly six panels arranged in a clean 2-column by 3-row layout.
+
+The output must:
+- Have a landscape or portrait comic-page composition.
+- Include the comic title at the top.
+- Contain exactly six story panels.
+- Preserve all character details across panels.
+- Include the specified dialogue without changing its meaning.
+- Avoid additional characters, unnecessary objects or unrelated scenes.
+- Have a professional, polished graphic-novel appearance.
+
+### 6. Quality Requirements
+
+Prioritize:
+1. Character consistency.
+2. Story continuity.
+3. Prompt understanding.
+4. Comic illustration quality.
+5. Panel composition.
+6. Dialogue and speech-bubble accuracy.
+
+The final output should look like a complete comic page created by a professional comic illustrator, not six unrelated AI-generated images.

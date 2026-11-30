@@ -1,0 +1,99 @@
+# Comic Title: Jungle Ka Raaz (The Secret of the Forest)
+
+**Objective:** Create a beautifully illustrated, entertaining two-page comic based on a magical adventure.
+
+### 1. Story and Characters
+
+The story follows a young boy named Ahmed who discovers a mysterious talking tree in a forest.
+
+**Character 1 – Ahmed**
+- A 17-year-old adventurous boy.
+- Short black hair and brown eyes.
+- Wearing a blue shirt, black trousers and white shoes.
+- Curious, brave and friendly.
+
+**Character 2 – Magical Tree**
+- An ancient tree with a friendly face.
+- Large glowing green eyes.
+- Long branches and magical golden leaves.
+- Wise, mysterious and helpful.
+
+### 2. Storyline
+
+**Page 1 – The Discovery**
+
+Panel 1: Ahmed is exploring a beautiful forest when he notices a strange tree glowing in the distance.
+
+Dialogue:
+Ahmed: "Yeh darakht itna chamak kyun raha hai?"
+
+Panel 2: Ahmed approaches the tree. Suddenly, the tree opens its eyes and starts talking.
+
+Dialogue:
+Tree: "Khush aamdeed, Ahmed! Main tumhara intezar kar raha tha."
+
+Panel 3: Ahmed becomes surprised and steps backward.
+
+Dialogue:
+Ahmed: "Tum... tum baat kar sakte ho?"
+
+Panel 4: The tree smiles and reveals three magical golden fruits.
+
+Dialogue:
+Tree: "In teen phalon mein jadoo chhupa hai!"
+
+**Page 2 – The Magical Surprise**
+
+Panel 1: Ahmed picks one golden fruit and suddenly a beautiful magical garden appears around him.
+
+Dialogue:
+Ahmed: "Yeh toh kamaal ka jadoo hai!"
+
+Panel 2: A little magical bird appears and starts flying around Ahmed.
+
+Dialogue:
+Bird: "Main tumhari madad karne aaya hoon!"
+
+Panel 3: Ahmed asks the bird to help make the forest beautiful again. Suddenly, colorful flowers and green plants appear everywhere.
+
+Dialogue:
+Ahmed: "Hum is jungle ko phir se khoobsurat bana sakte hain!"
+
+Panel 4: Ahmed says goodbye to the magical tree as the entire forest shines with beautiful colors.
+
+Dialogue:
+Tree: "Yaad rakhna, asal jadoo achay kaamon mein hai!"
+
+Ahmed: "Main kabhi nahi bhoolunga!"
+
+### 3. Visual Design Requirements
+
+- Generate exactly two separate comic pages.
+- Each page must contain exactly four panels.
+- Use colorful, high-quality cartoon illustrations.
+- Use a modern comic-book art style with bold outlines.
+- Include expressive facial expressions and natural body movements.
+- Use attractive forest backgrounds and magical lighting effects.
+- Add clear panel borders and properly positioned speech bubbles.
+- Use cinematic camera angles and interesting compositions.
+
+### 4. Character Consistency
+
+- Ahmed must have exactly the same face, hairstyle, clothing and appearance throughout both pages.
+- The magical tree must retain the same facial features and design.
+- Maintain consistent colors, proportions and illustration style.
+- Page 2 must continue directly from the events of Page 1.
+
+### 5. Language Requirements
+
+- All dialogues must be written in Roman Urdu.
+- Use simple and natural Roman Urdu.
+- Do not use Urdu script or Hindi.
+- Ensure correct spelling and readable text.
+- Speech bubbles must point toward the correct speaking character.
+
+### 6. Final Output
+
+Create a complete two-page adventure comic with an interesting beginning, magical events and a meaningful ending.
+
+The final comic should look like a professionally illustrated children's adventure comic book, with consistent characters, beautiful artwork and an easy-to-understand storyline.

@@ -216,7 +216,7 @@ class AuthService {
       id: identity?.id || authUser.id,
       displayName: identity?.display_name || metadata?.display_name || metadata?.full_name || authUser.email?.split('@')[0] || 'Comic Creator',
       email: identity?.email || authUser.email || '',
-      availableCredits: 0,
+      availableCredits: null, creditStatus: 'loading',
     };
   }
 

@@ -1,3 +1,4 @@
+import { creditLabel } from '../../services/creditService';
 /**
  * @license
  * SPDX-License-Identifier: Apache-2.0
@@ -429,7 +430,7 @@ export const DashboardView: React.FC<DashboardViewProps> = ({
 
             <div className="flex items-baseline gap-2">
               <span className="text-3xl font-black text-[#252238]">
-                {user?.availableCredits ?? 0}
+                {creditLabel(user)}
               </span>
               <span className="text-xs font-bold text-[#5F5B70]">available credits</span>
             </div>

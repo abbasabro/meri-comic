@@ -1,4 +1,5 @@
 from functools import cached_property
+from pathlib import Path
 from urllib.parse import urlparse
 
 from pydantic import Field, field_validator, model_validator
@@ -7,7 +8,17 @@ from pydantic_settings import BaseSettings, SettingsConfigDict
 
 class Settings(BaseSettings):
     SUPABASE_URL: str
-    SUPABASE_SERVICE_ROLE_KEY: str
+    SUPABASE_SERVICE_ROLE_KEY: str = Field(repr=False)
+    OPENAI_API_KEY: str | None = Field(default=None, repr=False)
+    MERI_EVAL_OPENAI_API_KEY: str | None = Field(default=None, repr=False)
+    OPENAI_TEXT_MODEL: str = "gpt-6-luna"
+    OPENAI_IMAGE_MODEL: str = "gpt-image-2.6-sunburst"
+    OPENAI_IMAGE_SIZE: str = "1024x1024"
+    OPENAI_IMAGE_QUALITY: str = "low"
+    AI_GENERATION_ENABLED: bool = False
+    AI_MAX_OUTPUT_TOKENS: int = Field(default=16000, ge=4000, le=32000)
+    AI_REQUEST_TIMEOUT_SECONDS: int = Field(default=180, ge=30, le=600)
+    AI_DEVELOPMENT_BUDGET_USD: float = Field(default=30, gt=0, le=30)
     APP_ENV: str = "development"
     SUPABASE_JWKS_URL: str | None = None
     SUPABASE_JWT_ISSUER: str | None = None
@@ -68,7 +79,7 @@ class Settings(BaseSettings):
         return [origin.strip() for origin in self.CORS_ORIGINS.split(",") if origin.strip()]
 
     model_config = SettingsConfigDict(
-        env_file=".env",
+        env_file=Path(__file__).resolve().parents[2] / ".env",
         env_file_encoding="utf-8",
         extra="forbid"
     )

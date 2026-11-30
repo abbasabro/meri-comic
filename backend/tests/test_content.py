@@ -144,3 +144,40 @@ def test_database_failure_is_sanitized(client, monkeypatch):
     response = client.get(f"/api/v1/comics/{COMIC}/pages")
     assert response.status_code == 500
     assert "secret connection" not in response.text
+
+
+@pytest.mark.parametrize('missing', [None, SimpleNamespace(data=None), SimpleNamespace(data=[])])
+def test_missing_page_optional_response_is_controlled_404(client, monkeypatch, missing):
+    class Query:
+        def select(self, *args): return self
+        def eq(self, *args): return self
+        def maybe_single(self): return self
+        def execute(self): return missing
+    monkeypatch.setattr(db, 'table', lambda name: Query())
+    response = client.get(f'/api/v1/pages/{PAGE}/panels')
+    assert response.status_code == 404
+    assert response.json()['error']['code'] == 'resource_not_found'
+
+
+def test_database_exception_is_not_misreported_as_missing_page(client, monkeypatch):
+    class Query:
+        def select(self, *args): return self
+        def eq(self, *args): return self
+        def maybe_single(self): return self
+        def execute(self): raise RuntimeError('database temporarily offline')
+    monkeypatch.setattr(db, 'table', lambda name: Query())
+    response = client.get(f'/api/v1/pages/{PAGE}/panels')
+    assert response.status_code == 500
+    assert response.json()['error']['code'] == 'content_read_failed'
+    assert 'temporarily offline' not in response.text
+
+
+def test_existing_page_in_another_owners_comic_stays_hidden(client, monkeypatch):
+    class Query:
+        def __init__(self, name): self.name = name
+        def select(self, *args): return self
+        def eq(self, *args): return self
+        def maybe_single(self): return self
+        def execute(self): return SimpleNamespace(data=page_row()) if self.name == 'comic_pages' else None
+    monkeypatch.setattr(db, 'table', Query)
+    assert client.get(f'/api/v1/pages/{PAGE}/panels').status_code == 404

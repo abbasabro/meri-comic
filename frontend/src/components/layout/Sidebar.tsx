@@ -1,3 +1,4 @@
+import { creditLabel } from '../../services/creditService';
 /**
  * @license
  * SPDX-License-Identifier: Apache-2.0
@@ -75,7 +76,7 @@ export const Sidebar: React.FC<SidebarProps> = ({
       <nav className="flex-1 py-6 px-4 space-y-2 overflow-y-auto" aria-label="Main Navigation">
         {navItems.map((item) => {
           const isActive = currentTab === item.id;
-          
+
           if (item.isAccent) {
             // "Create Comic is the single accent-filled item."
             return (
@@ -127,7 +128,7 @@ export const Sidebar: React.FC<SidebarProps> = ({
       <div className="mx-4 my-2 p-3 bg-[#F3EFE4] border border-[#252238] rounded text-xs flex items-center gap-2">
         <ShieldCheck className="w-4 h-4 text-[#252238] shrink-0" />
         <span className="text-[11px] text-[#5F5B70] leading-tight">
-          <strong className="text-[#252238]">FYP Edition:</strong> Typed service layer & local mock persistence.
+          <strong className="text-[#252238]">FYP Edition:</strong> Backend persistence & AI comic generation.
         </span>
       </div>
 
@@ -144,7 +145,7 @@ export const Sidebar: React.FC<SidebarProps> = ({
             <span className="text-xs font-bold text-[#5F5B70]">Credits</span>
           </div>
           <div className="flex items-center gap-1.5">
-            <span className="text-sm font-black text-[#252238]">{user?.availableCredits ?? 0}</span>
+            <span className="text-sm font-black text-[#252238]">{creditLabel(user)}</span>
             <span className="text-[10px] uppercase font-bold bg-[#FFD447] px-1.5 py-0.5 border border-[#252238] rounded">
               Quota
             </span>

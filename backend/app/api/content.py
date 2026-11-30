@@ -4,6 +4,7 @@ from fastapi import APIRouter, Depends, status
 from pydantic import ValidationError
 
 from app.core.errors import AppError
+from app.api.comics import _assert_mutable
 from app.core.security import get_current_user
 from app.db.supabase import db
 from app.schemas.auth import AuthenticatedUser
@@ -29,43 +30,45 @@ def _read(table: str, record_id: UUID, fields="*"):
         response = db.table(table).select(fields).eq("id", str(record_id)).maybe_single().execute()
     except Exception as exc:
         raise AppError("content_read_failed", "Unable to retrieve resource", status_code=500) from exc
-    row = _one(response.data)
+    row = _one(getattr(response, "data", None))
     if not row:
         raise _not_found("resource_not_found", "Resource not found")
     return row
 
 
-def _owned_comic(comic_id: UUID, user: AuthenticatedUser):
+def _owned_comic(comic_id: UUID, user: AuthenticatedUser, writing=False):
     try:
-        response = db.table("comics").select("id").eq("id", str(comic_id)).eq("owner_id", str(user.id)).maybe_single().execute()
+        response = db.table("comics").select("id,status,visibility").eq("id", str(comic_id)).eq("owner_id", str(user.id)).maybe_single().execute()
     except Exception as exc:
         raise AppError("content_read_failed", "Unable to retrieve resource", status_code=500) from exc
-    if not _one(response.data):
+    if not _one(getattr(response, "data", None)):
         raise _not_found("comic_not_found", "Comic not found")
+    if writing:
+        _assert_mutable(_one(response.data))
     return comic_id
 
 
-def _owned_character(character_id: UUID, user: AuthenticatedUser):
+def _owned_character(character_id: UUID, user: AuthenticatedUser, writing=False):
     row = _read("characters", character_id)
-    _owned_comic(UUID(str(row["comic_id"])), user)
+    _owned_comic(UUID(str(row["comic_id"])), user, writing=writing)
     return row
 
 
-def _owned_page(page_id: UUID, user: AuthenticatedUser):
+def _owned_page(page_id: UUID, user: AuthenticatedUser, writing=False):
     row = _read("comic_pages", page_id)
-    _owned_comic(UUID(str(row["comic_id"])), user)
+    _owned_comic(UUID(str(row["comic_id"])), user, writing=writing)
     return row
 
 
-def _owned_panel(panel_id: UUID, user: AuthenticatedUser):
+def _owned_panel(panel_id: UUID, user: AuthenticatedUser, writing=False):
     row = _read("comic_panels", panel_id)
-    page = _owned_page(UUID(str(row["page_id"])), user)
+    page = _owned_page(UUID(str(row["page_id"])), user, writing=writing)
     return row, page
 
 
-def _owned_text(element_id: UUID, user: AuthenticatedUser):
+def _owned_text(element_id: UUID, user: AuthenticatedUser, writing=False):
     row = _read("panel_text_elements", element_id)
-    _owned_panel(UUID(str(row["panel_id"])), user)
+    _owned_panel(UUID(str(row["panel_id"])), user, writing=writing)
     return row
 
 
@@ -77,12 +80,12 @@ def _db_error(code: str, message: str, exc: Exception):
 
 @router.post("/comics/{comic_id}/characters", response_model=CharacterResponse, status_code=status.HTTP_201_CREATED)
 def create_character(comic_id: UUID, payload: CharacterCreate, user: AuthenticatedUser = Depends(get_current_user)):
-    _owned_comic(comic_id, user)
+    _owned_comic(comic_id, user, writing=True)
     try:
         response = db.table("characters").insert({**payload.model_dump(mode="json"), "comic_id": str(comic_id)}).select("*").maybe_single().execute()
     except Exception as exc:
         _db_error("character_create_failed", "Unable to create character", exc)
-    row = _one(response.data)
+    row = _one(getattr(response, "data", None))
     if not row:
         raise AppError("character_create_failed", "Unable to create character", status_code=500)
     return CharacterResponse.model_validate(row)
@@ -105,7 +108,7 @@ def get_character(character_id: UUID, user: AuthenticatedUser = Depends(get_curr
 
 @router.patch("/characters/{character_id}", response_model=CharacterResponse)
 def update_character(character_id: UUID, payload: CharacterUpdate, user: AuthenticatedUser = Depends(get_current_user)):
-    existing = _owned_character(character_id, user)
+    existing = _owned_character(character_id, user, writing=True)
     changes = payload.model_dump(exclude_unset=True, mode="json")
     if not changes:
         return CharacterResponse.model_validate(existing)
@@ -123,7 +126,7 @@ def update_character(character_id: UUID, payload: CharacterUpdate, user: Authent
 
 @router.delete("/characters/{character_id}", status_code=status.HTTP_204_NO_CONTENT)
 def delete_character(character_id: UUID, user: AuthenticatedUser = Depends(get_current_user)):
-    _owned_character(character_id, user)
+    _owned_character(character_id, user, writing=True)
     try:
         db.table("characters").delete().eq("id", str(character_id)).execute()
     except Exception as exc:
@@ -132,12 +135,12 @@ def delete_character(character_id: UUID, user: AuthenticatedUser = Depends(get_c
 
 @router.post("/comics/{comic_id}/pages", response_model=PageResponse, status_code=status.HTTP_201_CREATED)
 def create_page(comic_id: UUID, payload: PageCreate, user: AuthenticatedUser = Depends(get_current_user)):
-    _owned_comic(comic_id, user)
+    _owned_comic(comic_id, user, writing=True)
     try:
         response = db.table("comic_pages").insert({**payload.model_dump(mode="json"), "comic_id": str(comic_id)}).select("*").maybe_single().execute()
     except Exception as exc:
         _db_error("page_create_failed", "Unable to create page", exc)
-    row = _one(response.data)
+    row = _one(getattr(response, "data", None))
     if not row:
         raise AppError("page_create_failed", "Unable to create page", status_code=500)
     return PageResponse.model_validate(row)
@@ -160,7 +163,7 @@ def get_page(page_id: UUID, user: AuthenticatedUser = Depends(get_current_user))
 
 @router.patch("/pages/{page_id}", response_model=PageResponse)
 def update_page(page_id: UUID, payload: PageUpdate, user: AuthenticatedUser = Depends(get_current_user)):
-    _owned_page(page_id, user)
+    _owned_page(page_id, user, writing=True)
     changes = payload.model_dump(exclude_unset=True, mode="json")
     if not changes:
         return PageResponse.model_validate(_read("comic_pages", page_id))
@@ -173,7 +176,7 @@ def update_page(page_id: UUID, payload: PageUpdate, user: AuthenticatedUser = De
 
 @router.delete("/pages/{page_id}", status_code=status.HTTP_204_NO_CONTENT)
 def delete_page(page_id: UUID, user: AuthenticatedUser = Depends(get_current_user)):
-    _owned_page(page_id, user)
+    _owned_page(page_id, user, writing=True)
     try:
         db.table("comic_pages").delete().eq("id", str(page_id)).execute()
     except Exception as exc:
@@ -182,12 +185,12 @@ def delete_page(page_id: UUID, user: AuthenticatedUser = Depends(get_current_use
 
 @router.post("/pages/{page_id}/panels", response_model=PanelResponse, status_code=status.HTTP_201_CREATED)
 def create_panel(page_id: UUID, payload: PanelCreate, user: AuthenticatedUser = Depends(get_current_user)):
-    _owned_page(page_id, user)
+    _owned_page(page_id, user, writing=True)
     try:
         response = db.table("comic_panels").insert({**payload.model_dump(mode="json"), "page_id": str(page_id)}).select("*").maybe_single().execute()
     except Exception as exc:
         _db_error("panel_create_failed", "Unable to create panel", exc)
-    row = _one(response.data)
+    row = _one(getattr(response, "data", None))
     if not row:
         raise AppError("panel_create_failed", "Unable to create panel", status_code=500)
     return PanelResponse.model_validate(row)
@@ -211,7 +214,7 @@ def get_panel(panel_id: UUID, user: AuthenticatedUser = Depends(get_current_user
 
 @router.patch("/panels/{panel_id}", response_model=PanelResponse)
 def update_panel(panel_id: UUID, payload: PanelUpdate, user: AuthenticatedUser = Depends(get_current_user)):
-    _owned_panel(panel_id, user)
+    _owned_panel(panel_id, user, writing=True)
     changes = payload.model_dump(exclude_unset=True, mode="json")
     if not changes:
         return PanelResponse.model_validate(_read("comic_panels", panel_id))
@@ -224,7 +227,7 @@ def update_panel(panel_id: UUID, payload: PanelUpdate, user: AuthenticatedUser =
 
 @router.delete("/panels/{panel_id}", status_code=status.HTTP_204_NO_CONTENT)
 def delete_panel(panel_id: UUID, user: AuthenticatedUser = Depends(get_current_user)):
-    _owned_panel(panel_id, user)
+    _owned_panel(panel_id, user, writing=True)
     try:
         db.table("comic_panels").delete().eq("id", str(panel_id)).execute()
     except Exception as exc:
@@ -233,8 +236,8 @@ def delete_panel(panel_id: UUID, user: AuthenticatedUser = Depends(get_current_u
 
 @router.post("/panels/{panel_id}/characters", response_model=PanelCharacterResponse, status_code=status.HTTP_201_CREATED)
 def attach_character(panel_id: UUID, payload: PanelCharacterRequest, user: AuthenticatedUser = Depends(get_current_user)):
-    _, page = _owned_panel(panel_id, user)
-    character = _owned_character(payload.character_id, user)
+    _, page = _owned_panel(panel_id, user, writing=True)
+    character = _owned_character(payload.character_id, user, writing=True)
     if str(character["comic_id"]) != str(page["comic_id"]):
         raise _not_found("character_not_found", "Character not found")
     values = {"panel_id": str(panel_id), "character_id": str(payload.character_id)}
@@ -260,8 +263,8 @@ def list_panel_characters(panel_id: UUID, user: AuthenticatedUser = Depends(get_
 
 @router.delete("/panels/{panel_id}/characters/{character_id}", status_code=status.HTTP_204_NO_CONTENT)
 def detach_character(panel_id: UUID, character_id: UUID, user: AuthenticatedUser = Depends(get_current_user)):
-    _, page = _owned_panel(panel_id, user)
-    character = _owned_character(character_id, user)
+    _, page = _owned_panel(panel_id, user, writing=True)
+    character = _owned_character(character_id, user, writing=True)
     if str(character["comic_id"]) != str(page["comic_id"]):
         raise _not_found("character_not_found", "Character not found")
     try:
@@ -272,9 +275,9 @@ def detach_character(panel_id: UUID, character_id: UUID, user: AuthenticatedUser
 
 @router.post("/panels/{panel_id}/text-elements", response_model=TextElementResponse, status_code=status.HTTP_201_CREATED)
 def create_text_element(panel_id: UUID, payload: TextElementCreate, user: AuthenticatedUser = Depends(get_current_user)):
-    _, page = _owned_panel(panel_id, user)
+    _, page = _owned_panel(panel_id, user, writing=True)
     if payload.character_id:
-        character = _owned_character(payload.character_id, user)
+        character = _owned_character(payload.character_id, user, writing=True)
         if str(character["comic_id"]) != str(page["comic_id"]):
             raise _not_found("character_not_found", "Character not found")
     try:
@@ -296,11 +299,11 @@ def list_text_elements(panel_id: UUID, user: AuthenticatedUser = Depends(get_cur
 
 @router.patch("/panel-text-elements/{element_id}", response_model=TextElementResponse)
 def update_text_element(element_id: UUID, payload: TextElementUpdate, user: AuthenticatedUser = Depends(get_current_user)):
-    existing = _owned_text(element_id, user)
+    existing = _owned_text(element_id, user, writing=True)
     changes = payload.model_dump(exclude_unset=True, mode="json")
     if "character_id" in changes and changes["character_id"]:
-        _, page = _owned_panel(UUID(str(existing["panel_id"])), user)
-        character = _owned_character(UUID(changes["character_id"]), user)
+        _, page = _owned_panel(UUID(str(existing["panel_id"])), user, writing=True)
+        character = _owned_character(UUID(changes["character_id"]), user, writing=True)
         if str(character["comic_id"]) != str(page["comic_id"]):
             raise _not_found("character_not_found", "Character not found")
     if not changes:
@@ -314,7 +317,7 @@ def update_text_element(element_id: UUID, payload: TextElementUpdate, user: Auth
 
 @router.delete("/panel-text-elements/{element_id}", status_code=status.HTTP_204_NO_CONTENT)
 def delete_text_element(element_id: UUID, user: AuthenticatedUser = Depends(get_current_user)):
-    _owned_text(element_id, user)
+    _owned_text(element_id, user, writing=True)
     try:
         db.table("panel_text_elements").delete().eq("id", str(element_id)).execute()
     except Exception as exc:

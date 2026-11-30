@@ -1,7 +1,7 @@
 /**
  * @license
  * SPDX-License-Identifier: Apache-2.0
- * 
+ *
  * Meri Comic — Type Definitions
  */
 
@@ -11,7 +11,8 @@ export interface User {
   id: string;
   displayName: string;
   email: string;
-  availableCredits: number;
+  availableCredits: number | null;
+  creditStatus?: 'loading' | 'ready' | 'unavailable';
   avatarUrl?: string;
   interfaceLanguage?: 'en' | 'ur';
 }
@@ -63,6 +64,8 @@ export interface Character {
 }
 
 export interface DialogueBubble {
+  positionConfig?: Record<string, unknown>;
+  readingOrder?: number;
   id: string;
   characterId?: string;
   speakerName: string;
@@ -75,6 +78,9 @@ export interface DialogueBubble {
 }
 
 export interface NarrationCaption {
+  positionConfig?: Record<string, unknown>;
+  readingOrder?: number;
+  elementType?: 'narration' | 'caption';
   id: string;
   text: string;
   position: 'top-left' | 'top-right' | 'bottom-left' | 'bottom-right';
@@ -152,6 +158,9 @@ export interface GenerationJob {
   progressPanelNumber?: number;
   totalPanels: number;
   completedPanels: number;
+  panelStatuses?: Array<{ id: string; pageNumber: number; panelNumber: number; status: ComicPanel['generationStatus'] }>;
+  failedPanels?: number;
+  progress?: number;
   startedAt: string;
   completedAt?: string;
 }

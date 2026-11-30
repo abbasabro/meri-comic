@@ -1,3 +1,4 @@
+import { creditLabel } from '../../services/creditService';
 /**
  * @license
  * SPDX-License-Identifier: Apache-2.0
@@ -28,6 +29,7 @@ interface StepReviewProps {
   projectDraft: Partial<ComicProject>;
   user: User | null;
   onGenerate: () => void;
+  onSaveDraft: () => void;
   onPrev: () => void;
   isGenerating: boolean;
   onOpenCredits: () => void;
@@ -37,12 +39,14 @@ export const StepReview: React.FC<StepReviewProps> = ({
   projectDraft,
   user,
   onGenerate,
+  onSaveDraft,
   onPrev,
   isGenerating,
   onOpenCredits,
 }) => {
   const [estimate, setEstimate] = useState<CreditBreakdown | null>(null);
   const [loadingCost, setLoadingCost] = useState(true);
+  const [costError, setCostError] = useState<string | null>(null);
 
   useEffect(() => {
     const fetchCost = async () => {
@@ -51,23 +55,27 @@ export const StepReview: React.FC<StepReviewProps> = ({
       const pageCount = projectDraft.pageCount || panelsPerPage.length;
       const characterCount = projectDraft.characters?.length || 0;
 
+      try {
       const est = await comicService.getCreditBreakdown({
         pageCount,
         panelsPerPage,
         characterCount,
       });
       setEstimate(est);
-      setLoadingCost(false);
+      setCostError(null);
+      } catch (error: any) { setCostError(error.message || 'Credit balance could not be loaded'); }
+      finally { setLoadingCost(false); }
     };
     fetchCost();
   }, [projectDraft]);
 
-  // Phase 3C.1 only persists the comic draft. Credit reservation starts with generation in a later phase.
-  const hasSufficient = true;
+  // Backend recomputes and reserves credits; this estimate is informational.
+  const hasSufficient = Boolean(!loadingCost && !costError && user?.availableCredits != null && user.availableCredits >= (estimate?.totalEstimated ?? Infinity));
   const totalPanels = (projectDraft.panelsPerPage || []).reduce((a, b) => a + b, 0);
 
   return (
     <div className="space-y-8 max-w-4xl mx-auto">
+      {costError && <p role="alert" className="p-3 border-2 border-[#252238]">{costError} You can still save a draft.</p>}
       {/* Top Overview Cards */}
       <div className="grid grid-cols-1 md:grid-cols-3 gap-4">
         <div className="bg-[#FFFFFF] border-2 border-[#252238] rounded p-4 space-y-1">
@@ -147,7 +155,7 @@ export const StepReview: React.FC<StepReviewProps> = ({
             Focal Point • Draft Review
           </span>
           <span className="text-xs font-bold text-[#5F5B70]">
-            Generation and credits are handled in a later phase
+            Generation reserves credits on the backend
           </span>
         </div>
 
@@ -186,7 +194,7 @@ export const StepReview: React.FC<StepReviewProps> = ({
             <div>
               <div className="text-xs font-bold text-[#5F5B70]">Your Studio Balance</div>
                 <div className="text-lg font-black text-[#252238]">
-                {user?.availableCredits ?? 0} Credits
+                {loadingCost ? 'Loading...' : costError ? 'Unavailable' : creditLabel(user)} Credits
               </div>
             </div>
           </div>
@@ -194,10 +202,10 @@ export const StepReview: React.FC<StepReviewProps> = ({
           {!hasSufficient ? (
             <div className="flex items-center gap-3">
               <span className="text-xs font-bold text-[#252238] flex items-center gap-1">
-                <AlertTriangle className="w-4 h-4 text-[#252238]" /> Insufficient credits
+                <AlertTriangle className="w-4 h-4 text-[#252238]" /> {loadingCost || user?.creditStatus === 'loading' ? 'Checking balance...' : costError || user?.availableCredits == null ? 'Balance unavailable' : 'Insufficient credits'}
               </span>
               <InkButton size="sm" variant="secondary" onClick={onOpenCredits}>
-                Top Up Quota (FYP)
+                View credits
               </InkButton>
             </div>
           ) : (
@@ -210,9 +218,10 @@ export const StepReview: React.FC<StepReviewProps> = ({
         {/* Generate Action Button */}
         <div className="pt-2 flex flex-col sm:flex-row items-center justify-between gap-4">
           <p className="text-xs text-[#5F5B70] max-w-[45ch]">
-            This saves the story and comic settings as a private draft. Character and panel records will be connected in later phases.
+            Save a private draft, or start AI generation. Completed artwork and editable dialogue are stored with your comic.
           </p>
 
+          <InkButton variant="secondary" onClick={onSaveDraft} disabled={isGenerating}>Save Draft</InkButton>
           <InkButton
             variant="primary"
             size="lg"
@@ -221,7 +230,7 @@ export const StepReview: React.FC<StepReviewProps> = ({
             onClick={onGenerate}
             disabled={isGenerating || !hasSufficient || loadingCost}
           >
-            {isGenerating ? 'Saving Draft…' : 'Save Comic Draft'}
+            {isGenerating ? 'Starting…' : 'Generate Comic'}
           </InkButton>
         </div>
       </div>

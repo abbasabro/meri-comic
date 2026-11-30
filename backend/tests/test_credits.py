@@ -37,3 +37,24 @@ def test_credit_history_returns_only_safe_transaction_fields(monkeypatch):
     response = TestClient(app).get("/api/v1/credits/transactions", headers={"Authorization": f"Bearer {make_token(sub=user_id)}"})
     assert response.status_code == 200
     assert response.json()["items"][0]["amount"] == 100
+
+
+
+def test_missing_credit_optional_response_is_404_not_zero(monkeypatch):
+    monkeypatch.setattr(settings, "SUPABASE_JWT_SECRET", TEST_SECRET)
+    table = MagicMock()
+    table.select.return_value.eq.return_value.maybe_single.return_value.execute.return_value = None
+    monkeypatch.setattr(db, "table", lambda name: table)
+    response = TestClient(app).get("/api/v1/credits", headers={"Authorization": f"Bearer {make_token()}"})
+    assert response.status_code == 404
+
+
+def test_credit_database_failure_is_unavailable_not_zero(monkeypatch):
+    monkeypatch.setattr(settings, "SUPABASE_JWT_SECRET", TEST_SECRET)
+    table = MagicMock()
+    table.select.return_value.eq.return_value.maybe_single.return_value.execute.side_effect = RuntimeError('private database error')
+    monkeypatch.setattr(db, "table", lambda name: table)
+    response = TestClient(app).get("/api/v1/credits", headers={"Authorization": f"Bearer {make_token()}"})
+    assert response.status_code == 503
+    assert response.json()['error']['code'] == 'credit_account_unavailable'
+    assert 'private database error' not in response.text

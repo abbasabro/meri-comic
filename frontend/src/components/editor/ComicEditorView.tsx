@@ -3,7 +3,7 @@
  * SPDX-License-Identifier: Apache-2.0
  */
 
-import React, { useState, useEffect } from 'react';
+import React, { useState, useEffect, useRef } from 'react';
 import {
   ArrowLeft,
   Save,
@@ -24,7 +24,11 @@ import {
   User,
   ProjectVisibility
 } from '../../types/comic';
-import { comicService } from '../../services/comicService';
+import { comicService, mergePersistedIds, PanelRegenerationError } from '../../services/comicService';
+import { generationApi } from '../../services/generationApi';
+import { GenerationProgressView } from '../generation/GenerationProgressView';
+import { ComicPageArtwork } from './ComicPageArtwork';
+import { creditService } from '../../services/creditService';
 import { PageLayoutCanvas } from './PageLayoutCanvas';
 import { PanelInspector } from './PanelInspector';
 import { InkButton } from '../common/InkButton';
@@ -49,40 +53,75 @@ export const ComicEditorView: React.FC<ComicEditorViewProps> = ({
   const [activePageIndex, setActivePageIndex] = useState<number>(0);
   const [selectedPanelNumber, setSelectedPanelNumber] = useState<number>(1);
   const [saveStatus, setSaveStatus] = useState<'saving' | 'saved' | 'save_failed'>('saved');
-  const [isZoomToFit, setIsZoomToFit] = useState(false);
+  const [isZoomToFit, setIsZoomToFit] = useState(true);
   const [isReadingPreview, setIsReadingPreview] = useState(false);
   const [isRegenerating, setIsRegenerating] = useState(false);
   const [hasUnsavedChanges, setHasUnsavedChanges] = useState(false);
   const [showExitConfirm, setShowExitConfirm] = useState(false);
+  const [loadError, setLoadError] = useState<string | null>(null);
+  const [generationJob, setGenerationJob] = useState<string | null>(null);
+  const [generationError, setGenerationError] = useState<string | null>(null);
+  const [reloadingPanel, setReloadingPanel] = useState(false);
+  const saving = useRef(false);
+  const latestProject = useRef(project);
+  latestProject.current = project;
 
   // Load project
   useEffect(() => {
+    let disposed = false;
+    setLoadError(null); setGenerationJob(null);
     const fetch = async () => {
       setLoading(true);
-      const p = await comicService.getProjectById(projectId);
-      setProject(p);
-      setLoading(false);
+      try {
+        const jobs = await generationApi.latest(projectId);
+        if (disposed) return;
+        const active = jobs.find(j => j.status === 'queued' || j.status === 'processing');
+        if (active) { setGenerationJob(active.id); return; }
+        const p = await comicService.getProjectById(projectId);
+        if (!p) throw new Error('Comic not found');
+        if (!disposed) setProject(p);
+      } catch (error: any) { if (!disposed) setLoadError(error.message || 'Comic could not be loaded'); }
+      finally { if (!disposed) setLoading(false); }
     };
-    fetch();
+    void fetch();
+    return () => { disposed = true; };
   }, [projectId]);
 
   // Autosave trigger with debounce
   useEffect(() => {
-    if (!hasUnsavedChanges || !project) return;
+    if (!hasUnsavedChanges || !project || generationJob || isRegenerating) return;
     setSaveStatus('saving');
 
     const timeout = setTimeout(async () => {
+      if (saving.current) return;
+      saving.current = true;
       try {
-        await comicService.saveProject(project);
-        setSaveStatus('saved');
-        setHasUnsavedChanges(false);
+        const saved = await comicService.saveProject(project);
+        if (latestProject.current === project) {
+          setProject(saved); setSaveStatus('saved'); setHasUnsavedChanges(false);
+        } else {
+          setProject(current => current ? mergePersistedIds(current, project, saved) : current);
+          setSaveStatus('saved');
+        }
       } catch {
         setSaveStatus('save_failed');
+      } finally {
+        saving.current = false;
       }
     }, 1200);
 
     return () => clearTimeout(timeout);
-  }, [project, hasUnsavedChanges]);
+  }, [project, hasUnsavedChanges, generationJob, isRegenerating, saveStatus]);
+
+  if (generationJob) return <GenerationProgressView jobId={generationJob} projectId={projectId}
+    onCancel={onBackToDashboard} onOpenEditor={async (_, hydrated) => {
+      try {
+        const loaded = hydrated || await comicService.getProjectById(projectId);
+        if (!loaded) throw new Error('Comic not found');
+        setProject(loaded); setGenerationJob(null);
+      } catch { setLoadError('Saved comic could not be loaded. Reopen it from My Comics.'); setGenerationJob(null); }
+    }} />;
+  if (loadError) return <div className="p-8"><p role="alert">{loadError}</p><InkButton onClick={onBackToDashboard}>Back to studio</InkButton></div>;
 
   if (loading || !project) {
     return (
@@ -168,20 +207,31 @@ export const ComicEditorView: React.FC<ComicEditorViewProps> = ({
   };
 
   const handleRegeneratePanel = async (promptOverride?: string) => {
-    if (!activePanel) return;
+    if (!activePanel || isRegenerating || saving.current) return;
+    setGenerationError(null);
     setIsRegenerating(true);
     try {
+      if (hasUnsavedChanges) {
+        const saved = await comicService.saveProject(project);
+        setProject(saved); setHasUnsavedChanges(false);
+      }
       const result = await comicService.regeneratePanel(
         project.id,
         activePage.pageNumber,
         activePanel.panelNumber,
         promptOverride
       );
-      handleUpdatePanel(result.panel);
+      setProject(previous => previous ? { ...previous, pages: previous.pages.map(pg => ({ ...pg, panels: pg.panels.map(p => p.id === result.panel.id ? result.panel : p) })) } : previous);
     } catch (err: any) {
-      alert(err.message || 'Regeneration failed');
+      if (err instanceof PanelRegenerationError && err.panel) {
+        const persisted = err.panel;
+        setProject(previous => previous ? { ...previous, pages: previous.pages.map(pg => ({ ...pg,
+          panels: pg.panels.map(p => p.id === persisted.id ? persisted : p) })) } : previous);
+      }
+      setGenerationError(err.message || 'Regeneration could not be verified. Reload saved artwork before another paid request.');
     } finally {
       setIsRegenerating(false);
+      void creditService.refresh();
     }
   };
 
@@ -202,8 +252,19 @@ export const ComicEditorView: React.FC<ComicEditorViewProps> = ({
   return (
     <div className="flex flex-col h-screen bg-[#FFFDF7] overflow-hidden select-none">
       {/* Top Studio Bar */}
-      <header className="px-4 py-2.5 bg-[#FFFFFF] border-b-2 border-[#252238] flex items-center justify-between shrink-0">
+      <header className="px-4 py-2.5 bg-[#FFFFFF] border-b-2 border-[#252238] flex flex-wrap gap-2 items-center justify-between shrink-0">
         <div className="flex items-center gap-3">
+          {!project.pages.some(pg => pg.panels.some(p => p.imageUrl)) && (
+            <InkButton disabled={isRegenerating || saving.current} onClick={async () => {
+              if (saving.current || isRegenerating) return;
+              setIsRegenerating(true);
+              try {
+                if (hasUnsavedChanges) { setProject(await comicService.saveProject(project)); setHasUnsavedChanges(false); }
+                const job = await comicService.startGenerationJob(project); setGenerationJob(job.jobId);
+              } catch (error: any) { setGenerationError(error.message || 'Unable to start generation'); }
+              finally { setIsRegenerating(false); }
+            }}>Generate Comic</InkButton>
+          )}
           <InkButton
             variant="outline"
             size="sm"
@@ -250,10 +311,15 @@ export const ComicEditorView: React.FC<ComicEditorViewProps> = ({
             size="sm"
             icon={<Save className="w-3.5 h-3.5" />}
             onClick={async () => {
+              if (saving.current || isRegenerating) return;
+              saving.current = true;
               setSaveStatus('saving');
-              await comicService.saveProject(project);
-              setSaveStatus('saved');
-              setHasUnsavedChanges(false);
+              try {
+                const saved = await comicService.saveProject(project);
+                if (latestProject.current === project) { setProject(saved); setSaveStatus('saved'); setHasUnsavedChanges(false); }
+                else { setProject(current => current ? mergePersistedIds(current, project, saved) : current); setSaveStatus('saved'); }
+              } catch { setSaveStatus('save_failed'); }
+              finally { saving.current = false; }
             }}
           >
             Save Draft
@@ -261,11 +327,27 @@ export const ComicEditorView: React.FC<ComicEditorViewProps> = ({
         </div>
       </header>
 
+      {generationError && <div role="alert" className="p-3 border-b-2 border-[#252238] bg-[#FFFDF7] text-sm">
+        <p>{generationError}</p>
+        <InkButton disabled={reloadingPanel || isRegenerating || hasUnsavedChanges} onClick={async () => {
+          setReloadingPanel(true);
+          try {
+            const saved = await comicService.getProjectById(project.id);
+            const persisted = saved?.pages.flatMap(pg => pg.panels).find(p => p.id === activePanel?.id);
+            if (!persisted) throw new Error('Saved panel is unavailable.');
+            setProject(previous => previous ? { ...previous, pages: previous.pages.map(pg => ({ ...pg,
+              panels: pg.panels.map(p => p.id === persisted.id ? persisted : p) })) } : previous);
+            void creditService.refresh();
+          } catch { setGenerationError('Saved panel could not be reloaded. Reopen this comic from My Comics; do not generate again for recovery.'); }
+          finally { setReloadingPanel(false); }
+        }}>Reload saved panel (no generation)</InkButton>
+        {hasUnsavedChanges && <p>Save dialogue edits before reloading the saved panel.</p>}
+      </div>}
       {/* Main 3-Column Layout */}
-      <div className="flex-1 flex overflow-hidden">
+      <div className="flex-1 min-h-0 flex overflow-x-auto">
         {/* Left Column: Page Navigator (thumbnails, numbers, status) */}
         <aside
-          className="w-48 lg:w-56 bg-[#FFFFFF] border-r-2 border-[#252238] flex flex-col shrink-0 overflow-y-auto"
+          className="w-28 sm:w-48 lg:w-56 bg-[#FFFFFF] border-r-2 border-[#252238] flex flex-col shrink-0 min-h-0"
           aria-label="Page Navigator"
         >
           <div className="p-3 border-b-2 border-[#252238] bg-[#F3EFE4] flex items-center justify-between">
@@ -282,7 +364,7 @@ export const ComicEditorView: React.FC<ComicEditorViewProps> = ({
             </button>
           </div>
 
-          <div className="p-3 space-y-3 flex-1 overflow-y-auto">
+          <div className="p-3 space-y-3 flex-1 min-h-0 overflow-y-auto">
             {project.pages.map((pg, idx) => {
               const isSelectedPage = activePageIndex === idx;
               return (
@@ -304,17 +386,8 @@ export const ComicEditorView: React.FC<ComicEditorViewProps> = ({
                   </div>
 
                   {/* Thumbnail Plate */}
-                  <div className="aspect-[3/4] bg-[#F3EFE4] border border-[#252238] rounded-xs overflow-hidden p-1 flex flex-col gap-0.5">
-                    {pg.panels.slice(0, 3).map((pan) => (
-                      <div
-                        key={pan.id}
-                        className="flex-1 bg-[#FFFFFF] border border-[#252238]/30 overflow-hidden"
-                      >
-                        {pan.imageUrl && (
-                          <img src={pan.imageUrl} alt="" className="w-full h-full object-cover" />
-                        )}
-                      </div>
-                    ))}
+                  <div className="pointer-events-none" aria-hidden="true">
+                    <ComicPageArtwork page={pg} readingDirection={project.readingDirection} preview />
                   </div>
                 </div>
               );
@@ -334,7 +407,7 @@ export const ComicEditorView: React.FC<ComicEditorViewProps> = ({
         </aside>
 
         {/* Center Column: Comic Page Canvas (The focal point) */}
-        <main className="flex-1 flex overflow-hidden">
+        <main className="flex-1 min-w-[260px] min-h-0 flex overflow-hidden">
           <PageLayoutCanvas
             page={activePage}
             readingDirection={project.readingDirection}
@@ -349,10 +422,10 @@ export const ComicEditorView: React.FC<ComicEditorViewProps> = ({
 
         {/* Right Column: Panel Inspector */}
         {!isReadingPreview && activePanel && (
-          <PanelInspector
+          <fieldset disabled={isRegenerating} className="contents"><PanelInspector
             panel={activePanel}
             characters={project.characters}
-            availableCredits={user?.availableCredits || 0}
+            availableCredits={user?.availableCredits ?? null}
             onUpdateSceneDescription={(desc) => handleUpdatePanel({ ...activePanel, sceneDescription: desc })}
             onAddDialogue={(bubble) => handleUpdatePanel({ ...activePanel, dialogue: [...activePanel.dialogue, bubble] })}
             onUpdateDialogue={(id, updates) => {
@@ -374,7 +447,7 @@ export const ComicEditorView: React.FC<ComicEditorViewProps> = ({
             }}
             onRegeneratePanel={handleRegeneratePanel}
             isRegenerating={isRegenerating}
-          />
+          /></fieldset>
         )}
       </div>
 

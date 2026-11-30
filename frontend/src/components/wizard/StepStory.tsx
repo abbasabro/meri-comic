@@ -3,7 +3,7 @@
  * SPDX-License-Identifier: Apache-2.0
  */
 
-import React, { useState } from 'react';
+import React, { useState, useRef, useEffect } from 'react';
 import { Sparkles, Check, RotateCcw, AlertCircle, Loader2 } from 'lucide-react';
 import { InputLanguage } from '../../types/comic';
 import { comicService, RefineStoryResponse } from '../../services/comicService';
@@ -37,18 +37,31 @@ export const StepStory: React.FC<StepStoryProps> = ({
   onCancel,
 }) => {
   const [isRefining, setIsRefining] = useState(false);
+  const refining = useRef(false);
   const [refineResult, setRefineResult] = useState<RefineStoryResponse | null>(null);
   const [errorMsg, setErrorMsg] = useState<string | null>(null);
   const [hasAcceptedRefinement, setHasAcceptedRefinement] = useState(Boolean(refinedStory && refinedStory !== originalStory));
+  const currentInput = useRef(originalStory);
+  currentInput.current = originalStory;
+  const previousInput = useRef(originalStory);
+  useEffect(() => {
+    if (previousInput.current !== originalStory) {
+      previousInput.current = originalStory;
+      setRefineResult(null); setHasAcceptedRefinement(false);
+      onChangeRefinedStory('');
+    }
+  }, [originalStory]);
 
   const isUrduScript = inputLanguage === 'urdu_script';
 
   const handleRefine = async () => {
+    if (refining.current) return;
     if (!originalStory.trim() || originalStory.trim().length < 20) {
       setErrorMsg('Please write at least 20 characters before refining.');
       return;
     }
     setErrorMsg(null);
+    refining.current = true;
     setIsRefining(true);
     try {
       const response = await comicService.refineStory({
@@ -56,12 +69,18 @@ export const StepStory: React.FC<StepStoryProps> = ({
         genre,
         inputLanguage,
       });
+      if (currentInput.current !== originalStory) {
+        setErrorMsg('The original story changed while refinement was running. Review the new input before refining again.');
+        return;
+      }
       setRefineResult(response);
+      setHasAcceptedRefinement(false);
       // We do NOT overwrite refinedStory immediately without user approval!
-    } catch {
-      setErrorMsg('Could not refine story at this moment.');
+    } catch (error: any) {
+      setErrorMsg(error.message || 'Could not refine story at this moment.');
     } finally {
       setIsRefining(false);
+      refining.current = false;
     }
   };
 
@@ -175,7 +194,7 @@ export const StepStory: React.FC<StepStoryProps> = ({
                 onClick={handleRefine}
                 disabled={isRefining || originalStory.length < 20}
               >
-                {isRefining ? 'Refining Story…' : 'Refine My Story (MOCK)'}
+                {isRefining ? 'Refining Story…' : 'Refine My Story'}
               </InkButton>
             </div>
           </div>
@@ -188,15 +207,15 @@ export const StepStory: React.FC<StepStoryProps> = ({
                   Refined Visual Comic Script
                 </span>
                 <span className="text-[11px] font-bold px-2 py-0.5 bg-[#F3EFE4] border border-[#252238] rounded">
-                  Labelled MOCK
+                  Review AI suggestion
                 </span>
               </div>
 
               {refineResult || refinedStory ? (
                 <div className="space-y-3">
                   <textarea
-                    value={refinedStory || refineResult?.refinedStory || ''}
-                    onChange={(e) => onChangeRefinedStory(e.target.value)}
+                    value={hasAcceptedRefinement ? refinedStory : refineResult?.refinedStory || refinedStory}
+                    onChange={(e) => hasAcceptedRefinement ? onChangeRefinedStory(e.target.value) : setRefineResult(prev => prev ? { ...prev, refinedStory: e.target.value } : prev)}
                     rows={11}
                     dir={isUrduScript ? 'rtl' : 'ltr'}
                     className={`w-full p-3.5 bg-[#FFFDF7] border-2 border-[#252238] rounded text-sm text-[#252238] leading-relaxed resize-none focus:bg-[#FFFFFF] ${

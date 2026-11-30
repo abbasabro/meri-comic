@@ -1,9 +1,9 @@
 /**
  * @license
  * SPDX-License-Identifier: Apache-2.0
- * 
- * Meri Comic — Service Layer Interface & Mock Implementation
- * Clearly labelled MOCK implementation satisfying Section 2 & Section 8.
+ *
+ * Meri Comic — Authenticated Production Services
+ * Real generation, persistence, and credit reads use FastAPI.
  */
 
 import {
@@ -20,17 +20,12 @@ import {
   User,
   ProjectVisibility
 } from '../types/comic';
-import { SEED_COMICS, SEED_CURRENT_USER } from '../data/seedComics';
-import { SeedArtworks } from '../data/panelArt';
 import { comicApi } from './comicApi';
 import { contentApi } from './contentApi';
-
-const STORAGE_KEYS = {
-  PROJECTS: 'meri_comic_projects_v1',
-  USER: 'meri_comic_user_v1',
-  TRANSACTIONS: 'meri_comic_transactions_v1',
-  DEV_MODE: 'meri_comic_dev_mode_v1',
-};
+import { generationApi } from './generationApi';
+import { creditService } from './creditService';
+import { apiRequest } from './apiClient';
+import { getSupabaseClient } from '../lib/supabase';
 
 export interface RefineStoryRequest {
   story: string;
@@ -51,15 +46,39 @@ export interface CostEstimateRequest {
   characterCount: number;
 }
 
+export class PanelRegenerationError extends Error {
+  constructor(message: string, public readonly panel?: ComicPanel, public readonly jobId?: string) {
+    super(message); this.name = 'PanelRegenerationError';
+  }
+}
+
+/** Merge server IDs into a newer in-flight editor draft without losing keystrokes. */
+export function mergePersistedIds(current: ComicProject, snapshot: ComicProject, saved: ComicProject): ComicProject {
+  const ids = new Map<string, string>();
+  snapshot.pages.forEach((page, i) => {
+    ids.set(page.id, saved.pages[i].id);
+    page.panels.forEach((panel, n) => {
+      const persisted = saved.pages[i].panels[n]; ids.set(panel.id, persisted.id);
+      panel.dialogue.forEach((text, t) => ids.set(text.id, persisted.dialogue[t].id));
+      panel.captions.forEach((text, t) => ids.set(text.id, persisted.captions[t].id));
+    });
+  });
+  return { ...current, pages: current.pages.map(page => ({ ...page, id: ids.get(page.id) || page.id,
+    panels: page.panels.map(panel => ({ ...panel, id: ids.get(panel.id) || panel.id,
+      dialogue: panel.dialogue.map(text => ({ ...text, id: ids.get(text.id) || text.id })),
+      captions: panel.captions.map(text => ({ ...text, id: ids.get(text.id) || text.id })),
+    })) })) };
+}
+
 export interface IComicService {
   getCurrentUser(): Promise<User>;
   updateUser(updates: Partial<User>): Promise<User>;
   getCreditBreakdown(request: CostEstimateRequest): Promise<CreditBreakdown>;
   getCreditHistory(): Promise<CreditTransaction[]>;
-  
+
   // Story refinement
   refineStory(request: RefineStoryRequest): Promise<RefineStoryResponse>;
-  
+
   // Projects
   getProjects(filter?: { visibility?: ProjectVisibility }): Promise<ComicProject[]>;
   getProjectById(id: string): Promise<ComicProject | null>;
@@ -82,131 +101,44 @@ export interface IComicService {
     pageNumber: number,
     panelNumber: number,
     promptOverride?: string
-  ): Promise<{ panel: ComicPanel; creditsCharged: number; remainingCredits: number }>;
+  ): Promise<{ panel: ComicPanel; creditsCharged: number; remainingCredits: number | null }>;
 
   // Uploads
   uploadReferenceImage(file: File): Promise<{ imageId: string; previewUrl: string }>;
 }
 
-class MockComicServiceImpl implements IComicService {
-  private inMemoryJobs: Map<string, GenerationJob> = new Map();
-  private isDevFastMode: boolean = false;
-
-  constructor() {
-    this.initStorage();
-  }
-
-  private initStorage() {
-    if (!localStorage.getItem(STORAGE_KEYS.PROJECTS)) {
-      localStorage.setItem(STORAGE_KEYS.PROJECTS, JSON.stringify(SEED_COMICS));
-    }
-    if (!localStorage.getItem(STORAGE_KEYS.USER)) {
-      localStorage.setItem(STORAGE_KEYS.USER, JSON.stringify(SEED_CURRENT_USER));
-    }
-    if (!localStorage.getItem(STORAGE_KEYS.TRANSACTIONS)) {
-      const initialTx: CreditTransaction[] = [
-        {
-          id: 'tx_welcome',
-          timestamp: new Date().toISOString(),
-          amount: 100,
-          type: 'top_up',
-          description: 'Initial FYP Demonstration Grant (MOCK)',
-        },
-        {
-          id: 'tx_seed_1',
-          timestamp: new Date(Date.now() - 3600 * 1000 * 48).toISOString(),
-          amount: -18,
-          type: 'deduction',
-          description: 'Generated "The Cursed Book" (3 pages, 9 panels)',
-          projectId: 'comic_cursed_book_01',
-          projectTitle: 'The Cursed Book',
-        }
-      ];
-      localStorage.setItem(STORAGE_KEYS.TRANSACTIONS, JSON.stringify(initialTx));
-    }
-    this.isDevFastMode = localStorage.getItem(STORAGE_KEYS.DEV_MODE) === 'true';
-  }
-
-  public setDevFastMode(enabled: boolean) {
-    this.isDevFastMode = enabled;
-    localStorage.setItem(STORAGE_KEYS.DEV_MODE, String(enabled));
-  }
-
-  public getDevFastMode(): boolean {
-    return this.isDevFastMode;
-  }
-
+class ComicServiceImpl implements IComicService {
   public resetToSeedData() {
-    localStorage.setItem(STORAGE_KEYS.PROJECTS, JSON.stringify(SEED_COMICS));
-    localStorage.setItem(STORAGE_KEYS.USER, JSON.stringify(SEED_CURRENT_USER));
-    window.location.reload();
+    throw new Error('Demo reset does not modify persisted comics.');
   }
 
   async getCurrentUser(): Promise<User> {
-    const raw = localStorage.getItem(STORAGE_KEYS.USER);
-    return raw ? JSON.parse(raw) : SEED_CURRENT_USER;
+    const [identity, credits] = await Promise.all([apiRequest<{ id: string; email: string; display_name?: string }>('/api/v1/auth/me'), creditService.getAccount()]);
+    return { id: identity.id, email: identity.email, displayName: identity.display_name || 'Comic creator', availableCredits: credits.balance };
   }
 
   async updateUser(updates: Partial<User>): Promise<User> {
-    const user = await this.getCurrentUser();
-    const updated = { ...user, ...updates };
-    localStorage.setItem(STORAGE_KEYS.USER, JSON.stringify(updated));
-    return updated;
+    const { error } = await getSupabaseClient().auth.updateUser({ data: { display_name: updates.displayName } });
+    if (error) throw error;
+    return { ...await this.getCurrentUser(), ...updates };
   }
 
   async getCreditBreakdown(request: CostEstimateRequest): Promise<CreditBreakdown> {
-    const user = await this.getCurrentUser();
-    const totalPanels = request.panelsPerPage.reduce((sum, p) => sum + p, 0);
-    // Backend pricing policy:
-    // 1 credit for Story Planning & Scripting
-    // 1 credit per character concept check (flat 1 if chars > 0)
-    // 2 credits per generated artwork panel
-    const storyPlanning = 1;
-    const characterRef = request.characterCount > 0 ? 1 : 0;
-    const artworkPanels = totalPanels * 2;
-    const totalEstimated = storyPlanning + characterRef + artworkPanels;
-
-    return {
-      storyPlanning,
-      characterRef,
-      artworkPanels,
-      totalEstimated,
-      availableBalance: user.availableCredits,
-      hasSufficientCredits: user.availableCredits >= totalEstimated,
-    };
+    const credits = await creditService.getAccount();
+    const artworkPanels = request.panelsPerPage.reduce((sum, n) => sum + n, 0) * 2;
+    const totalEstimated = 2 + artworkPanels;
+    return { storyPlanning: 1, characterRef: 1, artworkPanels, totalEstimated, availableBalance: credits.balance, hasSufficientCredits: credits.balance >= totalEstimated };
   }
 
   async getCreditHistory(): Promise<CreditTransaction[]> {
-    const raw = localStorage.getItem(STORAGE_KEYS.TRANSACTIONS);
-    return raw ? JSON.parse(raw) : [];
+    return (await creditService.getHistory()).map(tx => ({ id: tx.id, timestamp: tx.created_at, amount: tx.amount,
+      type: tx.transaction_type === 'refund' ? 'refund' : tx.amount < 0 ? 'deduction' : 'top_up', description: tx.description || tx.transaction_type }));
   }
 
-
   async refineStory(request: RefineStoryRequest): Promise<RefineStoryResponse> {
-    // Labelled MOCK refinement
-    await new Promise(r => setTimeout(r, 800)); // Honest network latency
-
-    let refined = '';
-    const cleanStory = request.story.trim();
-
-    if (request.inputLanguage === 'urdu_script') {
-      refined = `منظر ۱: کہانی کا آغاز پراسرار گلیوں اور گہرے سائے سے ہوتا ہے۔ مرکزی کردار ایک اہم فیصلے کے موڑ پر کھڑا ہے۔\nمنظر ۲: اچانک ایک غیر متوقع موڑ آتا ہے جس سے تناؤ عروج پر پہنچ جاتا ہے۔\nمنظر ۳: حتمی معرکہ اور سچائی کا انکشاف، جس سے آئندہ کی راہیں ہموار ہوتی ہیں۔\n\nاصل خیال:\n"${cleanStory}"`;
-    } else if (request.inputLanguage === 'roman_urdu') {
-      refined = `Scene 1: Kahani ka aaghaz pur-asraar fiza mein hota hai. Markazi kirdar ek ahem faislay par pohanchta hai.\nScene 2: Achanak ek naya mod aata hai aur tanao barh jaata hai.\nScene 3: Aakhri tasadum aur sachi baat ka inkishaaf.\n\nAsal Koshish:\n"${cleanStory}"`;
-    } else {
-      refined = `Act I (Introduction): A tense atmospheric opening setting up the immediate dilemma. The protagonist encounters the catalyst.\n\nAct II (Escalation & Confrontation): Stakes are raised through a sudden revelation; obstacles mount.\n\nAct III (Resolution/Cliffhanger): The climax peaks in high visual momentum, leading directly into the multi-panel comic climax.\n\nAdapted from:\n"${cleanStory}"`;
-    }
-
-    return {
-      isMock: true,
-      refinedStory: refined,
-      notes: 'MOCK AI Story Refinement: Structured into narrative visual beats suitable for comic panel division.',
-      proposedActs: [
-        { act: 1, title: 'Atmospheric Setup', summary: 'Establishing wide panel and character entry.' },
-        { act: 2, title: 'Dramatic Tension', summary: 'Close-up discovery and turning point.' },
-        { act: 3, title: 'Visual Climax', summary: 'High-energy consequence or cliffhanger.' },
-      ]
-    };
+    const result = await generationApi.refine(request.story, request.inputLanguage, request.genre);
+    if (result.original_story !== request.story) throw new Error('Refinement did not preserve the original input.');
+    return { isMock: false, refinedStory: result.refined_story, notes: 'AI refinement: review before accepting.', proposedActs: [] };
   }
 
   async getProjects(filter?: { visibility?: ProjectVisibility }): Promise<ComicProject[]> {
@@ -214,32 +146,41 @@ class MockComicServiceImpl implements IComicService {
   }
 
   async getProjectById(id: string): Promise<ComicProject | null> {
-    try {
-      const project = await comicApi.get(id);
+    let project: ComicProject;
+    try { project = await comicApi.get(id); }
+    catch (error: any) { if (error?.status === 404) return null; throw error; }
+    for (let attempt = 0; ; attempt++) {
+      try {
+
       const characters = await contentApi.listCharacters(id);
-      const pages = await contentApi.listPages(id);
+      const pages = (await contentApi.listPages(id)).sort((a, b) => a.page_number - b.page_number);
       const hydratedPages = await Promise.all(pages.map(async (page) => {
-        const panels = await contentApi.listPanels(page.id);
+        const panels = (await contentApi.listPanels(page.id)).sort((a, b) => a.panel_number - b.panel_number);
         const hydratedPanels = await Promise.all(panels.map(async (panel) => {
           const [panelCharacters, textElements] = await Promise.all([contentApi.listPanelCharacters(panel.id), contentApi.listText(panel.id)]);
           return {
-            id: panel.id, panelNumber: panel.panel_number, sceneDescription: panel.scene_description || '', characterIds: panelCharacters.map(character => character.id), imageUrl: '', generationStatus: panel.generation_status,
+            id: panel.id, panelNumber: panel.panel_number, sceneDescription: panel.scene_description || '', characterIds: panelCharacters.map(character => character.id), imageUrl: panel.image_asset_id ? await generationApi.assetUrl(panel.image_asset_id) : '', generationStatus: panel.generation_status === 'pending' ? 'queued' as const : panel.generation_status,
             dialogue: textElements.filter(element => element.element_type === 'speech_bubble').map(contentApi.fromText) as DialogueBubble[],
             captions: textElements.filter(element => element.element_type !== 'speech_bubble').map(contentApi.fromText) as NarrationCaption[],
           };
         }));
         return { id: page.id, pageNumber: page.page_number, panels: hydratedPanels };
       }));
-      return { ...project, characters, pages: hydratedPages };
-    } catch (error: any) {
-      if (error?.status === 404) return null;
-      throw error;
+      return { ...project, characters, pages: hydratedPages, coverImageUrl: hydratedPages[0]?.panels[0]?.imageUrl };
+      } catch (error: any) {
+        if (attempt >= 2 || (error?.status !== 404 && error?.status !== 500 && error?.status !== 503)) throw error;
+        await new Promise(resolve => setTimeout(resolve, 200 * 2 ** attempt));
+        project = await comicApi.get(id);
+      }
     }
   }
 
   async persistDraftContent(projectId: string, characters: Character[], pageCount: number, panelsPerPage: number[]): Promise<void> {
-    const createdCharacters = await Promise.all(characters.map(character => contentApi.createCharacter(projectId, character)));
-    void createdCharacters;
+    for (const character of characters) {
+      const created = await contentApi.createCharacter(projectId, character);
+      const reference = character.referenceImageIds.find(id => id.startsWith('data:image/png;'));
+      if (reference) await generationApi.uploadReference(created.id, reference);
+    }
     for (let pageNumber = 1; pageNumber <= pageCount; pageNumber += 1) {
       const page = await contentApi.createPage(projectId, pageNumber);
       for (let panelNumber = 1; panelNumber <= panelsPerPage[pageNumber - 1]; panelNumber += 1) {
@@ -253,8 +194,28 @@ class MockComicServiceImpl implements IComicService {
   }
 
   async saveProject(project: ComicProject): Promise<ComicProject> {
+    const saved = structuredClone(project);
+    const isUuid = (id: string) => /^[0-9a-f]{8}-[0-9a-f-]{27}$/i.test(id);
+    const currentPages = await contentApi.listPages(project.id);
+    for (const page of currentPages) if (!project.pages.some(p => p.id === page.id)) await contentApi.deletePage(page.id);
+    for (const page of saved.pages) {
+      if (!isUuid(page.id)) page.id = (await contentApi.createPage(project.id, page.pageNumber)).id;
+      else await contentApi.updatePage(page.id, page.pageNumber);
+      for (const panel of page.panels) {
+        if (!isUuid(panel.id)) panel.id = (await contentApi.createPanel(page.id, panel.panelNumber, panel.sceneDescription)).id;
+        await contentApi.updatePanel(panel.id, panel);
+        const existing = await contentApi.listText(panel.id);
+        const desired = [...panel.dialogue, ...panel.captions];
+        for (const text of existing) if (!desired.some(t => t.id === text.id)) await contentApi.deleteText(text.id);
+        for (const [index, text] of desired.entries()) {
+          text.readingOrder = index + 1;
+          if (isUuid(text.id)) await contentApi.updateText(text.id, text);
+          else text.id = (await contentApi.createText(panel.id, text)).id;
+        }
+      }
+    }
     const updated = await comicApi.update(project.id, project);
-    return { ...project, ...updated, characters: project.characters, pages: project.pages, lastSavedAt: updated.updatedAt };
+    return { ...saved, ...updated, characters: saved.characters, pages: saved.pages, lastSavedAt: updated.updatedAt };
   }
 
   async duplicateProject(id: string): Promise<ComicProject> {
@@ -271,277 +232,76 @@ class MockComicServiceImpl implements IComicService {
   }
 
   async startGenerationJob(project: ComicProject): Promise<GenerationJob> {
-    const estimate = await this.getCreditBreakdown({
-      pageCount: project.pageCount,
-      panelsPerPage: project.panelsPerPage,
-      characterCount: project.characters.length,
-    });
-
-    const user = await this.getCurrentUser();
-    if (user.availableCredits < estimate.totalEstimated) {
-      throw new Error(`Insufficient credits. Required: ${estimate.totalEstimated}, Available: ${user.availableCredits}`);
-    }
-
-    // Deduct credits
-    user.availableCredits -= estimate.totalEstimated;
-    localStorage.setItem(STORAGE_KEYS.USER, JSON.stringify(user));
-
-    const txs = await this.getCreditHistory();
-    const newTx: CreditTransaction = {
-      id: `tx_${Date.now()}`,
-      timestamp: new Date().toISOString(),
-      amount: -estimate.totalEstimated,
-      type: 'deduction',
-      description: `Comic Generation: "${project.title}" (${project.pageCount} pages, ${estimate.artworkPanels / 2} panels)`,
-      projectId: project.id,
-      projectTitle: project.title,
-    };
-    localStorage.setItem(STORAGE_KEYS.TRANSACTIONS, JSON.stringify([newTx, ...txs]));
-
-    const totalPanels = project.panelsPerPage.reduce((sum, p) => sum + p, 0);
-
-    const stages: GenerationJob['stages'] = [
-      { id: 'story_plan', label: 'Preparing story plan', description: 'Deconstructing narrative beats into visual actions', status: 'in_progress' },
-      { id: 'storyboard', label: 'Creating panel-by-panel storyboard', description: 'Computing aspect ratios, camera angles, and speech layout', status: 'pending' },
-      { id: 'characters', label: 'Preparing character references', description: 'Locking facial consistency and wardrobe tokens', status: 'pending' },
-      { id: 'artwork', label: 'Generating artwork', description: 'Rendering line art, ink textures and crosshatching', status: 'pending' },
-      { id: 'assembling', label: 'Assembling pages', description: 'Binding panels into printable grid plates', status: 'pending' },
-      { id: 'saving', label: 'Saving the comic', description: 'Writing panels and editable dialogue layers to database', status: 'pending' },
-    ];
-
-    const jobId = `job_${Date.now()}_${Math.random().toString(36).substring(2, 7)}`;
-    const job: GenerationJob = {
-      jobId,
-      projectId: project.id,
-      currentStage: 'story_plan',
-      stages,
-      status: 'processing',
-      progressPageNumber: 1,
-      progressPanelNumber: 0,
-      totalPanels,
-      completedPanels: 0,
-      startedAt: new Date().toISOString(),
-    };
-
-    this.inMemoryJobs.set(jobId, job);
-
-    // Save project with initial processing state and skeleton pages
-    project.generationStatus = 'processing';
-    project.estimatedCredits = estimate.totalEstimated;
-    project.actualCredits = estimate.totalEstimated;
-
-    // Build the initial pages structure if empty or mismatched
-    const generatedPages: ComicPage[] = [];
-    for (let pIndex = 0; pIndex < project.pageCount; pIndex++) {
-      const pageNum = pIndex + 1;
-      const count = project.panelsPerPage[pIndex] || 2;
-      const panels: ComicPanel[] = [];
-      for (let panIndex = 0; panIndex < count; panIndex++) {
-        const panNum = panIndex + 1;
-        panels.push({
-          id: `panel_${project.id}_${pageNum}_${panNum}`,
-          panelNumber: panNum,
-          sceneDescription: `Scene for page ${pageNum}, panel ${panNum}: ${project.title} - ${project.characters[0]?.name || 'Character'} in action.`,
-          characterIds: project.characters.map(c => c.id).slice(0, 2),
-          imageUrl: '',
-          dialogue: [
-            {
-              id: `dial_${pageNum}_${panNum}_1`,
-              speakerName: project.characters[0]?.name || 'Narrator',
-              text: project.dialogueLanguage === 'urdu_script' ? 'کہانی کا نیا موڑ!' : (project.dialogueLanguage === 'roman_urdu' ? 'Hum aage barh rahe hain!' : 'Moving forward through the fog!'),
-              type: 'speech',
-              x: 25,
-              y: 20,
-              tailDirection: 'bottom-left',
-            }
-          ],
-          captions: panNum === 1 ? [
-            {
-              id: `cap_${pageNum}_${panNum}_1`,
-              text: `Page ${pageNum} • ${project.genre.toUpperCase()}`,
-              position: 'top-left'
-            }
-          ] : [],
-          generationStatus: 'queued',
-        });
-      }
-      generatedPages.push({
-        id: `page_${project.id}_${pageNum}`,
-        pageNumber: pageNum,
-        panels,
-      });
-    }
-
-    project.pages = generatedPages;
-    await this.saveProject(project);
-
+    const storageKey = `meri_generation_request_${project.id}`;
+    let key = sessionStorage.getItem(storageKey);
+    if (!key) { key = crypto.randomUUID(); sessionStorage.setItem(storageKey, key); }
+    const result = await generationApi.start(project.id, key);
+    void creditService.refresh();
+    const job = await generationApi.status(result.job_id);
+    // A completed/failed prior attempt is never silently replayed. A deliberate
+    // later click gets a fresh key; active jobs keep the original key.
+    if (job.status === 'failed' || job.status === 'completed') sessionStorage.removeItem(storageKey);
     return job;
   }
 
-  async getJobStatus(jobId: string): Promise<GenerationJob> {
-    const job = this.inMemoryJobs.get(jobId);
-    if (!job) {
-      throw new Error(`Job ${jobId} not found`);
-    }
+  getJobStatus(id: string) { return generationApi.status(id); }
 
-    // Step simulation progression
-    if (job.status === 'processing') {
-      const stageIdx = job.stages.findIndex(s => s.id === job.currentStage);
-      
-      // Advance stages
-      if (job.currentStage === 'story_plan') {
-        job.stages[0].status = 'completed';
-        job.stages[1].status = 'in_progress';
-        job.currentStage = 'storyboard';
-      } else if (job.currentStage === 'storyboard') {
-        job.stages[1].status = 'completed';
-        job.stages[2].status = 'in_progress';
-        job.currentStage = 'characters';
-      } else if (job.currentStage === 'characters') {
-        job.stages[2].status = 'completed';
-        job.stages[3].status = 'in_progress';
-        job.currentStage = 'artwork';
-        job.completedPanels = 1;
-        await this.revealNextPanel(job.projectId, 1);
-      } else if (job.currentStage === 'artwork') {
-        if (job.completedPanels < job.totalPanels) {
-          job.completedPanels += 1;
-          await this.revealNextPanel(job.projectId, job.completedPanels);
-        } else {
-          job.stages[3].status = 'completed';
-          job.stages[4].status = 'in_progress';
-          job.currentStage = 'assembling';
-        }
-      } else if (job.currentStage === 'assembling') {
-        job.stages[4].status = 'completed';
-        job.stages[5].status = 'in_progress';
-        job.currentStage = 'saving';
-      } else if (job.currentStage === 'saving') {
-        job.stages[5].status = 'completed';
-        job.status = 'completed';
-        job.completedAt = new Date().toISOString();
-
-        // Mark project as completed
-        const project = await this.getProjectById(job.projectId);
-        if (project) {
-          project.generationStatus = 'completed';
-          if (!project.coverImageUrl && project.pages[0]?.panels[0]?.imageUrl) {
-            project.coverImageUrl = project.pages[0].panels[0].imageUrl;
-          }
-          await this.saveProject(project);
-        }
-      }
-    }
-
-    return { ...job };
-  }
-
-  private async revealNextPanel(projectId: string, completedCount: number) {
-    const project = await this.getProjectById(projectId);
-    if (!project) return;
-
-    let panelCounter = 0;
-    for (const page of project.pages) {
-      for (const panel of page.panels) {
-        panelCounter++;
-        if (panelCounter <= completedCount) {
-          if (!panel.imageUrl || panel.generationStatus !== 'completed') {
-            panel.imageUrl = SeedArtworks.createCustomPanelArt(panel.sceneDescription, panel.panelNumber, project.artStyle);
-            panel.generationStatus = 'completed';
-          }
-        }
-      }
-    }
-    await this.saveProject(project);
-  }
-
-  async retryFailedPanel(jobId: string, pageNumber: number, panelNumber: number): Promise<GenerationJob> {
-    const job = this.inMemoryJobs.get(jobId);
-    if (!job) throw new Error('Job not found');
+  async retryFailedPanel(jobId: string, pageNumber: number, panelNumber: number) {
+    const job = await this.getJobStatus(jobId);
     const project = await this.getProjectById(job.projectId);
-    if (project) {
-      const page = project.pages.find(p => p.pageNumber === pageNumber);
-      const panel = page?.panels.find(p => p.panelNumber === panelNumber);
-      if (panel) {
-        panel.generationStatus = 'completed';
-        panel.imageUrl = SeedArtworks.createCustomPanelArt(panel.sceneDescription, panel.panelNumber, project.artStyle);
-        await this.saveProject(project);
-      }
-    }
-    return job;
+    const panel = project?.pages.find(p => p.pageNumber === pageNumber)?.panels.find(p => p.panelNumber === panelNumber);
+    if (!panel) throw new Error('Panel not found');
+    const result = await generationApi.regenerate(panel.id);
+    return generationApi.status(result.job_id);
   }
 
-  async cancelGenerationJob(jobId: string): Promise<boolean> {
-    const job = this.inMemoryJobs.get(jobId);
-    if (job) {
-      job.status = 'failed';
-      job.error = 'Job cancelled by author.';
-      return true;
-    }
-    return false;
+  async cancelGenerationJob(_id: string): Promise<boolean> {
+    throw new Error('An in-flight paid request cannot be cancelled safely. You may leave this view and reopen the comic later.');
   }
 
-  async regeneratePanel(
-    projectId: string,
-    pageNumber: number,
-    panelNumber: number,
-    promptOverride?: string
-  ): Promise<{ panel: ComicPanel; creditsCharged: number; remainingCredits: number }> {
-    const user = await this.getCurrentUser();
-    const COST = 2; // 2 credits per single panel regeneration
-    if (user.availableCredits < COST) {
-      throw new Error(`Insufficient credits. Required: ${COST}, Available: ${user.availableCredits}`);
-    }
-
+  async regeneratePanel(projectId: string, pageNumber: number, panelNumber: number, promptOverride?: string) {
     const project = await this.getProjectById(projectId);
-    if (!project) throw new Error('Project not found');
-
-    const page = project.pages.find(p => p.pageNumber === pageNumber);
-    if (!page) throw new Error(`Page ${pageNumber} not found`);
-
-    const panel = page.panels.find(p => p.panelNumber === panelNumber);
-    if (!panel) throw new Error(`Panel ${panelNumber} not found`);
-
-    // Deduct
-    user.availableCredits -= COST;
-    localStorage.setItem(STORAGE_KEYS.USER, JSON.stringify(user));
-
-    const txs = await this.getCreditHistory();
-    const newTx: CreditTransaction = {
-      id: `tx_${Date.now()}`,
-      timestamp: new Date().toISOString(),
-      amount: -COST,
-      type: 'deduction',
-      description: `Regenerated Page ${pageNumber}, Panel ${panelNumber} on "${project.title}"`,
-      projectId: project.id,
-      projectTitle: project.title,
+    const panel = project?.pages.find(p => p.pageNumber === pageNumber)?.panels.find(p => p.panelNumber === panelNumber);
+    if (!panel) throw new Error('Panel not found');
+    let jobId: string | undefined;
+    const readPanel = async () => {
+      const updated = await this.getProjectById(projectId);
+      return updated?.pages.flatMap(p => p.panels).find(p => p.id === panel.id);
     };
-    localStorage.setItem(STORAGE_KEYS.TRANSACTIONS, JSON.stringify([newTx, ...txs]));
-
-    // Update panel
-    if (promptOverride) {
-      panel.sceneDescription = promptOverride;
+    try {
+      const { job_id } = await generationApi.regenerate(panel.id, promptOverride);
+      jobId = job_id;
+      void creditService.refresh();
+      for (let i = 0; i < 240; i++) {
+        const job = await generationApi.status(job_id);
+        if (job.status === 'failed') {
+          const persisted = await readPanel().catch(() => undefined);
+          throw new PanelRegenerationError(
+            `${job.error || 'Panel regeneration did not finalize successfully.'} ${persisted ? 'The latest saved panel has been reloaded; the job is still reported failed.' : 'Reload the saved panel to check persisted artwork.'} Do not submit another regeneration to recover a display.`, persisted, job_id);
+        }
+        if (job.status === 'completed') {
+          const replacement = await readPanel();
+          if (!replacement || replacement.generationStatus !== 'completed' || !replacement.imageUrl) throw new Error('Generation completed, but replacement artwork could not be loaded.');
+          // A balance read failure must not turn successful artwork into failure.
+          const account = await creditService.refresh();
+          return { panel: replacement, creditsCharged: 2, remainingCredits: account?.balance ?? null };
+        }
+        await new Promise(resolve => setTimeout(resolve, 2000));
+      }
+      throw new Error('Regeneration is still running. Reload saved artwork/status; do not submit again.');
+    } catch (error) {
+      if (error instanceof PanelRegenerationError) throw error;
+      const persisted = await readPanel().catch(() => undefined);
+      throw new PanelRegenerationError(`${error instanceof Error ? error.message : 'Regeneration status could not be verified.'} Reload saved artwork/status before considering another paid request.`, persisted, jobId);
+    } finally {
+      void creditService.refresh();
     }
-    panel.imageUrl = SeedArtworks.createCustomPanelArt(
-      promptOverride || panel.sceneDescription,
-      panel.panelNumber,
-      project.artStyle
-    );
-    panel.generationStatus = 'completed';
-
-    await this.saveProject(project);
-
-    return {
-      panel,
-      creditsCharged: COST,
-      remainingCredits: user.availableCredits,
-    };
   }
 
   async uploadReferenceImage(file: File): Promise<{ imageId: string; previewUrl: string }> {
     // Validate file type & size (max 4MB, images only)
-    if (!file.type.startsWith('image/')) {
-      throw new Error('Invalid file format. Please upload PNG, JPEG or WEBP.');
+    if (file.type !== 'image/png') {
+      throw new Error('Invalid file format. Please use a PNG reference image.');
     }
     if (file.size > 4 * 1024 * 1024) {
       throw new Error('Image too large. Maximum size is 4MB.');
@@ -562,4 +322,4 @@ class MockComicServiceImpl implements IComicService {
   }
 }
 
-export const comicService = new MockComicServiceImpl();
+export const comicService = new ComicServiceImpl();

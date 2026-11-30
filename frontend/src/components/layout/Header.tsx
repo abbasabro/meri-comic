@@ -1,3 +1,4 @@
+import { creditLabel } from '../../services/creditService';
 /**
  * @license
  * SPDX-License-Identifier: Apache-2.0
@@ -67,7 +68,7 @@ export const Header: React.FC<HeaderProps> = ({
         >
           <Coins className="w-4 h-4 text-[#252238]" />
           <span className="text-xs font-black text-[#252238]">
-            {user?.availableCredits ?? 0}
+            {creditLabel(user)}
           </span>
           <span className="text-[10px] text-[#5F5B70] uppercase font-bold hidden sm:inline">
             Credits

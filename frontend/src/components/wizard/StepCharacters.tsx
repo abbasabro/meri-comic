@@ -84,7 +84,7 @@ export const StepCharacters: React.FC<StepCharactersProps> = ({
       const res = await comicService.uploadReferenceImage(file);
       handleUpdateActiveField('referenceImageIds', [res.previewUrl]);
     } catch (err: any) {
-      setUploadError(err.message || 'Image upload failed. Ensure PNG/JPG < 4MB.');
+      setUploadError(err.message || 'Reference preview failed. Use PNG < 4MB; it uploads when the draft is saved.');
     } finally {
       setIsUploading(false);
     }
@@ -339,10 +339,10 @@ export const StepCharacters: React.FC<StepCharactersProps> = ({
                   <div className="space-y-1.5">
                     <label className="cursor-pointer inline-flex items-center gap-2 px-3 py-1.5 text-xs font-bold border-2 border-[#252238] bg-[#FFFDF7] hover:bg-[#F3EFE4] rounded">
                       <Upload className="w-3.5 h-3.5" />
-                      <span>{isUploading ? 'Reading image…' : 'Choose PNG/JPEG (<4MB)'}</span>
+                      <span>{isUploading ? 'Reading image…' : 'Choose PNG (<4MB; uploads on save)'}</span>
                       <input
                         type="file"
-                        accept="image/png,image/jpeg,image/webp"
+                        accept="image/png"
                         className="hidden"
                         onChange={handleImageUpload}
                         disabled={isUploading}

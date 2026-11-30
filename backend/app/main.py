@@ -12,6 +12,7 @@ from app.schemas.credits import CreditAccountResponse, CreditHistoryResponse, Cr
 from app.api.comics import router as comics_router
 from app.api.content import router as content_router
 from app.api.public import router as public_router
+from app.api.ai import router as ai_router
 
 app = FastAPI(
     title="Meri Comic API",
@@ -27,6 +28,7 @@ app.add_exception_handler(Exception, unexpected_error_handler)
 app.include_router(comics_router)
 app.include_router(content_router)
 app.include_router(public_router)
+app.include_router(ai_router)
 
 
 @app.get("/")
@@ -57,7 +59,7 @@ def health_check():
 def current_user(user: AuthenticatedUser = Depends(get_current_user)) -> AuthenticatedUser:
     try:
         response = db.table("profiles").select("display_name").eq("id", str(user.id)).maybe_single().execute()
-        profile = response.data or {}
+        profile = getattr(response, "data", None) or {}
     except Exception:
         profile = {}
     return user.model_copy(update={"display_name": profile.get("display_name")})
@@ -65,8 +67,11 @@ def current_user(user: AuthenticatedUser = Depends(get_current_user)) -> Authent
 
 @app.get("/api/v1/credits", response_model=CreditAccountResponse)
 def current_credit_account(user: AuthenticatedUser = Depends(get_current_user)) -> CreditAccountResponse:
-    response = db.table("credit_accounts").select("user_id,balance,updated_at").eq("user_id", str(user.id)).maybe_single().execute()
-    if not response.data:
+    try:
+        response = db.table("credit_accounts").select("user_id,balance,updated_at").eq("user_id", str(user.id)).maybe_single().execute()
+    except Exception:
+        raise AppError("credit_account_unavailable", "Credit balance is temporarily unavailable", status_code=503) from None
+    if not getattr(response, "data", None):
         raise AppError("credit_account_not_found", "Credit account not found", status_code=404)
     return CreditAccountResponse.model_validate(response.data)
 

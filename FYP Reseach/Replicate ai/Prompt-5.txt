@@ -1,0 +1,57 @@
+# Comic Title: The Mysterious Door
+
+## 1. Story Concept
+Create an interesting, funny and mysterious one-page comic about a young boy who discovers a magical door in an abandoned house.
+
+## 2. Character Description
+
+**Character: Ali**
+- Age: 18 years old.
+- Short black hair and brown eyes.
+- Wearing a red hoodie, blue jeans and white sneakers.
+- Curious, brave and adventurous personality.
+- Maintain exactly the same facial features, hairstyle and clothing in every panel.
+
+## 3. Storyline — Exactly 3 Panels
+
+**Panel 1 – The Discovery**
+
+Ali is exploring an old abandoned house. Suddenly, he notices a mysterious glowing blue door behind an old cupboard. He looks surprised and curious.
+
+Dialogue:
+Ali: "Yeh darwaza yahan achanak kahan se aa gaya?"
+
+**Panel 2 – The Mystery**
+
+Ali slowly opens the glowing door. A bright magical light comes out, revealing a beautiful fantasy world with floating islands, colorful skies and flying fish.
+
+Dialogue:
+Ali: "Wow! Yeh toh kisi doosri duniya ka darwaza hai!"
+
+**Panel 3 – The Funny Ending**
+
+Ali steps into the magical world. Suddenly, a giant talking rabbit wearing sunglasses appears and welcomes him. Ali looks completely shocked.
+
+Dialogue:
+Rabbit: "Welcome! Tum hamaray naye chai ke mehmaan ho!"
+Ali: "Main adventure ke liye aaya tha, chai peenay nahi!"
+
+## 4. Visual and Artistic Requirements
+
+- Create exactly ONE complete comic page.
+- Include exactly THREE clearly separated panels.
+- Arrange the panels vertically in a professional comic layout.
+- Use colorful, high-quality cartoon illustrations.
+- Apply bold comic outlines and vibrant colors.
+- Use expressive facial expressions and natural body movements.
+- Add detailed backgrounds and cinematic camera angles.
+- Include clear speech bubbles with readable Roman Urdu dialogues.
+- Ensure speech bubbles point toward the correct characters.
+- Maintain identical character appearance throughout all panels.
+- Make the story flow naturally from Panel 1 to Panel 3.
+
+## 5. Final Output
+
+Generate a professionally illustrated, entertaining one-page comic titled "The Mysterious Door".
+
+The comic must have a clear beginning, an exciting discovery and a funny ending. Do not generate additional panels, characters or unrelated scenes.

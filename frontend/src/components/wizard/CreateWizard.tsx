@@ -3,7 +3,7 @@
  * SPDX-License-Identifier: Apache-2.0
  */
 
-import React, { useState, useEffect } from 'react';
+import React, { useState, useEffect, useRef } from 'react';
 import { ComicProject, User } from '../../types/comic';
 import { StepStory } from './StepStory';
 import { StepSettings } from './StepSettings';
@@ -16,6 +16,7 @@ interface CreateWizardProps {
   onOpenCredits: () => void;
   onCancel: () => void;
   onComicCreated: (projectId: string) => void;
+  onGenerationStarted: (jobId: string, projectId: string) => void;
 }
 
 const WIZARD_DRAFT_KEY = 'meri_comic_wizard_draft_v1';
@@ -25,13 +26,17 @@ export const CreateWizard: React.FC<CreateWizardProps> = ({
   onOpenCredits,
   onCancel,
   onComicCreated,
+  onGenerationStarted,
 }) => {
   const [currentStep, setCurrentStep] = useState<1 | 2 | 3 | 4>(1);
   const [isSubmitting, setIsSubmitting] = useState(false);
+  const submitting = useRef(false);
+  const persisted = useRef<string | null>(null);
+  const draftStorageKey = `${WIZARD_DRAFT_KEY}:${user?.id || 'anonymous'}`;
 
   // Initialize draft from localStorage if available, or default
   const [draft, setDraft] = useState<Partial<ComicProject>>(() => {
-    const saved = localStorage.getItem(WIZARD_DRAFT_KEY);
+    const saved = localStorage.getItem(draftStorageKey);
     if (saved) {
       try {
         return JSON.parse(saved);
@@ -63,7 +68,7 @@ export const CreateWizard: React.FC<CreateWizardProps> = ({
 
   // Autosave draft
   useEffect(() => {
-    localStorage.setItem(WIZARD_DRAFT_KEY, JSON.stringify(draft));
+    localStorage.setItem(draftStorageKey, JSON.stringify(draft));
   }, [draft]);
 
   const updateDraft = (updates: Partial<ComicProject>) => {
@@ -77,12 +82,13 @@ export const CreateWizard: React.FC<CreateWizardProps> = ({
     { num: 4, label: 'Review & Quota' },
   ];
 
-  const handleCreateDraft = async () => {
-    if (isSubmitting) return;
+  const handleCreateDraft = async (generate = false) => {
+    if (submitting.current) return;
+    submitting.current = true;
     setIsSubmitting(true);
     try {
-      const originalStory = draft.originalStory?.trim() || '';
-      if (!originalStory) {
+      const originalStory = draft.originalStory || '';
+      if (!originalStory.trim()) {
         throw new Error('Please provide a story outline before saving the comic draft.');
       }
       const fullProject: Pick<ComicProject, 'title' | 'originalStory' | 'refinedStory' | 'inputLanguage' | 'dialogueLanguage' | 'genre' | 'artStyle' | 'readingDirection' | 'pageCount' | 'panelsPerPage'> = {
@@ -98,15 +104,27 @@ export const CreateWizard: React.FC<CreateWizardProps> = ({
         panelsPerPage: draft.panelsPerPage || [2, 4, 3],
       };
 
-      const created = await comicService.createProject(fullProject);
-      await comicService.persistDraftContent(created.id, draft.characters || [], fullProject.pageCount, fullProject.panelsPerPage);
+      const created = persisted.current ? await comicService.getProjectById(persisted.current) : await comicService.createProject(fullProject);
+      if (!created) throw new Error('Saved draft could not be loaded');
+      if (!persisted.current) {
+        persisted.current = created.id;
+        await comicService.persistDraftContent(created.id, draft.characters || [], fullProject.pageCount, fullProject.panelsPerPage);
+      }
+      if (generate) {
+        const job = await comicService.startGenerationJob(created);
+        localStorage.removeItem(draftStorageKey);
+        onGenerationStarted(job.jobId, created.id);
+        return;
+      }
       // Clear draft on successful submission
-      localStorage.removeItem(WIZARD_DRAFT_KEY);
+      localStorage.removeItem(draftStorageKey);
       onComicCreated(created.id);
     } catch (err: any) {
       alert(`Comic could not be saved: ${err.message || 'Failed to save comic draft'}`);
+      if (persisted.current) onComicCreated(persisted.current);
     } finally {
       setIsSubmitting(false);
+      submitting.current = false;
     }
   };
 
@@ -210,7 +228,8 @@ export const CreateWizard: React.FC<CreateWizardProps> = ({
         <StepReview
           projectDraft={draft}
           user={user}
-          onGenerate={handleCreateDraft}
+          onGenerate={() => void handleCreateDraft(true)}
+          onSaveDraft={() => void handleCreateDraft(false)}
           onPrev={() => setCurrentStep(3)}
           isGenerating={isSubmitting}
           onOpenCredits={onOpenCredits}

@@ -1,0 +1,137 @@
+# TWO-PAGE COMIC GENERATION PROMPT
+
+## Project: The Magic Pencil
+**Genre:** Fantasy / Adventure  
+**Pages:** 2  
+**Panels:** 4 panels per page (8 total)  
+**Art Style:** Colorful cartoon comic book illustration  
+**Language:** English
+
+### 1. Main Objective
+Create a complete two-page comic book based on the story below.
+
+The comic should have an engaging storyline, attractive illustrations, consistent characters, expressive emotions and clear dialogue.
+
+Both pages must look like they belong to the same comic book.
+
+### 2. Character Descriptions
+
+**Character 1: Sam**
+- Age: 18 years.
+- Short, messy black hair.
+- Brown eyes.
+- Wearing a yellow T-shirt, blue jeans and white sneakers.
+- Curious, creative and adventurous personality.
+
+**Character 2: Mia**
+- Age: 18 years.
+- Long brown hair tied in a ponytail.
+- Green eyes.
+- Wearing a purple jacket, black trousers and white sneakers.
+- Friendly, intelligent and confident personality.
+
+**Important Character Consistency Rules:**
+- Maintain identical facial features throughout both pages.
+- Keep clothing, hairstyles and body proportions unchanged.
+- Maintain consistent character colors and visual appearance.
+- Do not introduce unnecessary characters.
+
+### 3. Story: THE MAGIC PENCIL
+
+**Page 1 — A Mysterious Discovery**
+
+**Panel 1:**
+Sam and Mia are walking through an old bookshop. Sam notices a strange glowing golden pencil lying on a wooden table.
+
+Dialogue:
+Sam: "Hey Mia! Look at this strange pencil!"
+
+**Panel 2:**
+Mia picks up the pencil and examines its golden glowing surface.
+
+Dialogue:
+Mia: "It looks magical!"
+
+**Panel 3:**
+Sam draws a small red apple on a piece of paper using the pencil. Suddenly, a real red apple appears on the table.
+
+Dialogue:
+Sam: "WAIT! It actually works!"
+
+**Panel 4:**
+Both characters look shocked and excited. Sam holds the pencil while Mia smiles in surprise.
+
+Dialogue:
+Mia: "We can create anything with it!"
+
+### 4. Page 2 — The Unexpected Surprise
+
+**Panel 5:**
+Sam draws a small cute dragon on paper. A friendly little green dragon magically appears in front of them.
+
+Dialogue:
+Sam: "Let's create something amazing!"
+
+**Panel 6:**
+The little dragon starts flying around the bookshop. Sam and Mia laugh and try to follow it.
+
+Dialogue:
+Mia: "I think we made a little trouble!"
+
+**Panel 7:**
+The dragon accidentally sneezes a small cloud of colorful magical sparkles. The entire bookshop becomes beautifully decorated with glowing stars and flowers.
+
+Dialogue:
+Sam: "This is getting out of control!"
+
+**Panel 8:**
+Sam, Mia and the little dragon sit together happily. The magical pencil glows on the table. End the story with a cheerful atmosphere.
+
+Dialogue:
+Mia: "Maybe we should keep this magic a secret!"
+
+Sam: "Agreed!"
+
+### 5. Visual Requirements
+
+- Use a professional modern comic-book illustration style.
+- Use colorful backgrounds and bold, clean outlines.
+- Include expressive facial expressions.
+- Use natural body language and cinematic camera angles.
+- Create visually interesting panel compositions.
+- Use clear comic panel borders and properly positioned speech bubbles.
+- Keep the artwork consistent between pages.
+- Maintain continuity of the bookshop environment.
+- Use vibrant colors without making the images visually cluttered.
+
+### 6. Page Layout
+
+**Page 1:**
+- Four panels arranged in a clean 2 × 2 grid.
+- Include the comic title at the top.
+- Show the discovery and first magical experience.
+
+**Page 2:**
+- Four panels arranged in a clean 2 × 2 grid.
+- Continue the exact same story.
+- Show the dragon and the happy ending.
+
+### 7. Technical Requirements
+
+- Generate exactly two separate comic pages.
+- Each page must contain exactly four panels.
+- Both pages must use the same character designs and illustration style.
+- Maintain story continuity from Page 1 to Page 2.
+- Ensure dialogue matches the supplied script.
+- Do not change character clothing or appearance.
+- Do not add unrelated scenes or dialogue.
+- Use readable English text in speech bubbles.
+- Use high-resolution illustrations suitable for a digital comic book.
+
+### 8. Final Output
+
+Produce a visually consistent, professionally illustrated, two-page comic book titled "THE MAGIC PENCIL".
+
+The final result should feel like a short published comic story, with a clear beginning, exciting middle and satisfying ending.
+
+Prioritize character consistency, storytelling, illustration quality, scene continuity and accurate dialogue.

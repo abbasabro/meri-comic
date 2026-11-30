@@ -1,7 +1,7 @@
 /**
  * @license
  * SPDX-License-Identifier: Apache-2.0
- * 
+ *
  * Meri Comic — Main Application Controller
  */
 
@@ -13,6 +13,7 @@ import {
   User
 } from './types/comic';
 import { comicService } from './services/comicService';
+import { generationApi } from './services/generationApi';
 import { useAuth } from './providers/AuthProvider';
 import { Sidebar, NavTab } from './components/layout/Sidebar';
 import { Header } from './components/layout/Header';
@@ -36,7 +37,25 @@ export default function App() {
 
   const [currentTab, setCurrentTab] = useState<NavTab>('dashboard');
   const [activeEditorProjectId, setActiveEditorProjectId] = useState<string | null>(null);
-  const [activeGenerationJob, setActiveGenerationJob] = useState<{ jobId: string; projectId: string } | null>(null);
+  const [activeGenerationJob, updateActiveGenerationJob] = useState<{ jobId: string; projectId: string } | null>(null);
+
+  const setActiveGenerationJob = (value: { jobId: string; projectId: string } | null) => {
+    updateActiveGenerationJob(value);
+    if (authState.user?.id) {
+      const key = `meri_active_job_${authState.user.id}`;
+      if (value) sessionStorage.setItem(key, JSON.stringify(value)); else sessionStorage.removeItem(key);
+    }
+  };
+  useEffect(() => {
+    updateActiveGenerationJob(null);
+    setActiveEditorProjectId(null);
+    setProjects([]); setTransactions([]);
+    if (!authState.isAuthenticated || !authState.user?.id) return;
+    try {
+      const stored = JSON.parse(sessionStorage.getItem(`meri_active_job_${authState.user.id}`) || 'null');
+      if (stored && typeof stored.jobId === 'string' && typeof stored.projectId === 'string') updateActiveGenerationJob(stored);
+    } catch { /* Invalid local navigation state is ignored; no job is submitted. */ }
+  }, [authState.user?.id, authState.isAuthenticated]);
 
   const [projects, setProjects] = useState<ComicProject[]>([]);
   const [transactions, setTransactions] = useState<CreditTransaction[]>([]);
@@ -75,8 +94,13 @@ export default function App() {
     setCurrentTab('create');
   };
 
-  const handleOpenProject = (projectId: string) => {
-    setActiveEditorProjectId(projectId);
+  const handleOpenProject = async (projectId: string) => {
+    try {
+      const jobs = await generationApi.latest(projectId);
+      const active = jobs.find(j => j.status === 'queued' || j.status === 'processing');
+      if (active) { setActiveGenerationJob({ jobId: active.id, projectId }); return; }
+      setActiveEditorProjectId(projectId);
+    } catch (error: any) { alert(error.message || 'Unable to open comic'); }
   };
 
   const handleDuplicateProject = async (projectId: string) => {
@@ -263,6 +287,7 @@ export default function App() {
               onOpenCredits={() => setIsCreditModalOpen(true)}
               onCancel={() => setCurrentTab('dashboard')}
               onComicCreated={handleComicCreated}
+              onGenerationStarted={(jobId, projectId) => { setActiveEditorProjectId(null); setActiveGenerationJob({ jobId, projectId }); void refreshData(); }}
             />
           )}
 

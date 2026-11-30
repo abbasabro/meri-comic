@@ -29,7 +29,7 @@ import { Badge } from '../common/Badge';
 interface PanelInspectorProps {
   panel: ComicPanel;
   characters: Character[];
-  availableCredits: number;
+  availableCredits: number | null;
   onUpdateSceneDescription: (desc: string) => void;
   onAddDialogue: (dialogue: DialogueBubble) => void;
   onUpdateDialogue: (dialogueId: string, updates: Partial<DialogueBubble>) => void;
@@ -61,7 +61,7 @@ export const PanelInspector: React.FC<PanelInspectorProps> = ({
   const [regenPromptOverride, setRegenPromptOverride] = useState('');
 
   const REGEN_COST = 2;
-  const hasCreditsForRegen = availableCredits >= REGEN_COST;
+  const hasCreditsForRegen = availableCredits != null && availableCredits >= REGEN_COST;
 
   const handleSaveSceneDesc = () => {
     onUpdateSceneDescription(scenePromptInput);
@@ -374,7 +374,7 @@ export const PanelInspector: React.FC<PanelInspectorProps> = ({
 
           {!hasCreditsForRegen && (
             <div className="text-[11px] font-bold text-[#252238] flex items-center gap-1">
-              <AlertCircle className="w-3.5 h-3.5" /> Insufficient credits to regenerate.
+              <AlertCircle className="w-3.5 h-3.5" /> Credit balance unavailable or insufficient to regenerate.
             </div>
           )}
         </div>

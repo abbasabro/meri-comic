@@ -3,7 +3,7 @@
  * SPDX-License-Identifier: Apache-2.0
  */
 
-import React, { useEffect, useState } from 'react';
+import React, { useEffect, useState, useRef } from 'react';
 import {
   CheckCircle,
   Clock,
@@ -19,11 +19,13 @@ import { ComicProject, GenerationJob } from '../../types/comic';
 import { comicService } from '../../services/comicService';
 import { InkButton } from '../common/InkButton';
 import { Badge } from '../common/Badge';
+import { watchGeneration } from '../../services/watchGeneration';
+import { creditService } from '../../services/creditService';
 
 interface GenerationProgressViewProps {
   jobId: string;
   projectId: string;
-  onOpenEditor: (projectId: string) => void;
+  onOpenEditor: (projectId: string, project?: ComicProject) => void;
   onCancel: () => void;
 }
 
@@ -36,59 +38,54 @@ export const GenerationProgressView: React.FC<GenerationProgressViewProps> = ({
   const [job, setJob] = useState<GenerationJob | null>(null);
   const [project, setProject] = useState<ComicProject | null>(null);
   const [error, setError] = useState<string | null>(null);
-  const [simulatedFailurePanel, setSimulatedFailurePanel] = useState<{ page: number; panel: number } | null>(null);
+  const [watchJobId, setWatchJobId] = useState(jobId);
+  const [retrying, setRetrying] = useState(false);
+  const [reload, setReload] = useState(0);
+  const openEditor = useRef(onOpenEditor);
+  const hydrated = useRef<ComicProject | null>(null);
+  openEditor.current = onOpenEditor;
 
-  // Poll job status until complete or failed
+  useEffect(() => { setWatchJobId(jobId); }, [jobId]);
+  // Independent, non-overlapping read loops, cancelled on navigation/job changes.
   useEffect(() => {
-    let interval: any = null;
-
-    const poll = async () => {
-      try {
-        const j = await comicService.getJobStatus(jobId);
-        setJob(j);
-
-        const p = await comicService.getProjectById(projectId);
-        setProject(p);
-
-        if (j.status === 'completed' || j.status === 'failed') {
-          clearInterval(interval);
+    setError(null); setJob(null); setProject(null); hydrated.current = null;
+    let lastStatus = '';
+    return watchGeneration({ jobId: watchJobId, projectId,
+      status: id => comicService.getJobStatus(id), hydrate: id => comicService.getProjectById(id),
+      onStatus: next => { setJob(next);
+        if (next.panelStatuses?.length) {
+          const states = new Map(next.panelStatuses.map(p => [p.id, p.status]));
+          setProject(previous => previous && previous.pages.some(pg => pg.panels.some(p => states.has(p.id)))
+            ? { ...previous, pages: previous.pages.map(pg => ({ ...pg, panels: pg.panels.map(p => ({ ...p, generationStatus: states.get(p.id) || p.generationStatus })) })) } : null);
         }
-      } catch (err: any) {
-        setError(err.message || 'Error tracking job status');
-        clearInterval(interval);
-      }
-    };
-
-    poll();
-    interval = setInterval(poll, 1600); // Honest progress polling interval
-
-    return () => clearInterval(interval);
-  }, [jobId, projectId]);
+        if (lastStatus !== next.status) { lastStatus = next.status; void creditService.refresh(); } },
+      onProject: value => { hydrated.current = value; setProject(value); }, onError: setError,
+      onComplete: () => openEditor.current(projectId, hydrated.current || undefined),
+    });
+  }, [watchJobId, projectId, reload]);
 
   const handleRetryPanel = async (pageNumber: number, panelNumber: number) => {
-    if (!job) return;
+    if (!job || retrying) return;
+    setRetrying(true);
     try {
-      await comicService.retryFailedPanel(job.jobId, pageNumber, panelNumber);
-      setSimulatedFailurePanel(null);
-      const p = await comicService.getProjectById(projectId);
-      setProject(p);
+      const next = await comicService.retryFailedPanel(job.jobId, pageNumber, panelNumber);
+      setJob(next); setWatchJobId(next.jobId);
     } catch (err: any) {
       alert(err.message || 'Retry failed');
+    } finally {
+      setRetrying(false);
     }
   };
 
-  const handleCancelJob = async () => {
-    if (!job) return;
-    await comicService.cancelGenerationJob(job.jobId);
-    const j = await comicService.getJobStatus(job.jobId);
-    setJob(j);
-  };
 
   const isCompleted = job?.status === 'completed';
   const isFailed = job?.status === 'failed';
 
   return (
     <div className="max-w-6xl mx-auto p-4 lg:p-8 space-y-8">
+      {error && <div role="alert" className="p-4 border-2 border-[#252238] bg-[#FFFDF7]">
+        <p>{error}</p><InkButton onClick={() => setReload(n => n + 1)}>Reload saved comic / status</InkButton>
+      </div>}
       {/* Title & Stage Status Banner */}
       <div className="bg-[#FFFFFF] border-2 border-[#252238] shadow-[4px_4px_0px_#252238] rounded p-6 space-y-6">
         <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-4">
@@ -106,12 +103,12 @@ export const GenerationProgressView: React.FC<GenerationProgressViewProps> = ({
 
           <div className="flex items-center gap-3">
             {!isCompleted && !isFailed && (
-              <InkButton variant="secondary" size="sm" onClick={handleCancelJob}>
-                Cancel Generation
+              <InkButton variant="secondary" size="sm" onClick={onCancel}>
+                Back to Studio (continues)
               </InkButton>
             )}
 
-            {isCompleted && (
+            {(isCompleted || isFailed) && (
               <InkButton
                 variant="primary"
                 size="md"
@@ -132,7 +129,7 @@ export const GenerationProgressView: React.FC<GenerationProgressViewProps> = ({
 
           <div className="grid grid-cols-2 md:grid-cols-3 lg:grid-cols-6 gap-2">
             {job?.stages.map((stage, idx) => {
-              const isCurrent = stage.id === job.currentStage;
+              const isCurrent = stage.status === 'in_progress';
               const isDone = stage.status === 'completed';
 
               return (
@@ -168,6 +165,8 @@ export const GenerationProgressView: React.FC<GenerationProgressViewProps> = ({
         </div>
       </div>
 
+      <progress className="w-full" aria-label="Generation progress" max={100} value={job?.progress ?? 0} />
+      {job?.error && <p role="alert">{job.error}</p>}
       {/* Per-Page Cards with Per-Panel Status & Progressive Page Reveal: Focal Point */}
       <div className="space-y-4">
         <div className="flex items-center justify-between">
@@ -213,11 +212,9 @@ export const GenerationProgressView: React.FC<GenerationProgressViewProps> = ({
                 dir={project.readingDirection}
               >
                 {page.panels.map((panel) => {
-                  const isPanelFailed =
-                    simulatedFailurePanel?.page === page.pageNumber &&
-                    simulatedFailurePanel?.panel === panel.panelNumber;
+                  const isPanelFailed = panel.generationStatus === 'failed';
 
-                  const isPanelDone = panel.imageUrl && !isPanelFailed;
+                  const isPanelDone = panel.imageUrl && panel.generationStatus === 'completed';
 
                   return (
                     <div
@@ -232,7 +229,7 @@ export const GenerationProgressView: React.FC<GenerationProgressViewProps> = ({
                           <Badge status="completed" variant="filled" />
                         ) : (
                           <span className="text-[11px] text-[#5F5B70] flex items-center gap-1 font-semibold">
-                            <Loader2 className="w-3 h-3 animate-spin" /> Inking…
+                            {panel.generationStatus === 'processing' ? <><Loader2 className="w-3 h-3 animate-spin" /> Rendering...</> : <><Clock className="w-3 h-3" /> Queued</>}
                           </span>
                         )}
                       </div>
@@ -243,13 +240,14 @@ export const GenerationProgressView: React.FC<GenerationProgressViewProps> = ({
                           <div className="p-4 text-center space-y-2 bg-[#FFFDF7] w-full h-full flex flex-col items-center justify-center">
                             <AlertCircle className="w-6 h-6 text-[#252238]" />
                             <p className="text-[11px] text-[#252238] font-bold">
-                              Panel line generation timed out
+                              Panel artwork generation failed
                             </p>
                             <InkButton
                               size="sm"
                               variant="primary"
                               icon={<RotateCcw className="w-3.5 h-3.5" />}
                               onClick={() => handleRetryPanel(page.pageNumber, panel.panelNumber)}
+                              disabled={retrying || job?.status === 'processing' || job?.status === 'queued'}
                             >
                               Retry Panel
                             </InkButton>
@@ -258,16 +256,16 @@ export const GenerationProgressView: React.FC<GenerationProgressViewProps> = ({
                           <img
                             src={panel.imageUrl}
                             alt={`Panel ${panel.panelNumber}`}
-                            className="w-full h-full object-cover"
+                            className="w-full h-full object-contain"
                           />
                         ) : (
                           // Honest skeleton shimmer using opacity only
-                          <div className="w-full h-full flex flex-col items-center justify-center p-4 bg-[#F3EFE4] animate-ink-shimmer">
+                          <div className="w-full h-full flex flex-col items-center justify-center p-4 bg-[#F3EFE4] ">
                             <div className="w-10 h-10 border-2 border-[#252238] bg-[#FFFDF7] rounded-xs flex items-center justify-center mb-2">
                               <Sparkles className="w-5 h-5 text-[#252238]" />
                             </div>
                             <span className="text-[11px] font-bold text-[#5F5B70]">
-                              Rendering Line Weights…
+                              {panel.generationStatus === 'processing' ? 'Generating artwork...' : 'Waiting in queue'}
                             </span>
                           </div>
                         )}

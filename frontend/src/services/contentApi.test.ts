@@ -27,3 +27,16 @@ describe('contentApi', () => {
     expect(request).toHaveBeenCalledWith('/api/v1/panels/p1', { method: 'DELETE' });
   });
 });
+
+
+it('preserves persisted positions while editing text and defaults only missing coordinates', async () => {
+  const record = { id: 'text', panel_id: 'panel', element_type: 'speech_bubble', character_id: null,
+    content: 'Unchanged', reading_order: 2, position_config: { x: 0, y: 80, position: 'bottom-left', tailDirection: 'bottom-left' },
+    style_config: { subtype: 'speech' }, created_at: '', updated_at: '' } as const;
+  const bubble = contentApi.fromText(record);
+  expect(bubble).toMatchObject({ x: 0, y: 80, readingOrder: 2 });
+  request.mockResolvedValueOnce(record);
+  await contentApi.updateText('text', { ...bubble, text: 'Edited' });
+  const body = JSON.parse(String(request.mock.calls.at(-1)?.[1]?.body));
+  expect(body.position_config).toEqual(record.position_config);
+});

@@ -22,15 +22,15 @@ class StorageService:
         return AppError("asset_not_found", "Asset not found", 404)
 
     def _get_authorized_asset(self, user_id: UUID, asset_id: UUID) -> dict:
-        response = db.table("media_assets").select("id, owner_id, comic_id, bucket_name, storage_path").eq("id", str(asset_id)).maybe_single().execute()
-        asset = response.data
+        response = db.table("media_assets").select("id, owner_id, comic_id, bucket_name, storage_path, file_size_bytes").eq("id", str(asset_id)).maybe_single().execute()
+        asset = getattr(response, "data", None)
         if not asset or str(asset.get("owner_id")) != str(user_id):
             raise self._not_found()
 
         comic_id = asset.get("comic_id")
         if comic_id:
             comic_response = db.table("comics").select("owner_id").eq("id", str(comic_id)).maybe_single().execute()
-            comic = comic_response.data
+            comic = getattr(comic_response, "data", None)
             if not comic or str(comic.get("owner_id")) != str(user_id):
                 raise self._not_found()
 

@@ -19,7 +19,7 @@ def _public_comic(comic_id: UUID):
         response = db.table("comics").select("*").eq("id", str(comic_id)).eq("visibility", "public").eq("status", "completed").maybe_single().execute()
     except Exception as exc:
         raise AppError("public_comic_read_failed", "Unable to retrieve public comic", status_code=500) from exc
-    row = _one(response.data)
+    row = _one(getattr(response, "data", None))
     if not row:
         raise AppError("public_comic_not_found", "Comic not found", status_code=404)
     return row
@@ -46,7 +46,7 @@ def explore_comics(
         response = query.range((page - 1) * page_size, page * page_size - 1).execute()
     except Exception as exc:
         raise AppError("explore_read_failed", "Unable to load public comics", status_code=500) from exc
-    return {"items": [ComicResponse.model_validate(row) for row in (response.data or [])], "page": page, "page_size": page_size, "total": getattr(response, "count", None)}
+    return {"items": [ComicResponse.model_validate(row) for row in (getattr(response, "data", None) or [])], "page": page, "page_size": page_size, "total": getattr(response, "count", None)}
 
 
 @router.get("/public/comics/{comic_id}", response_model=PublicComicResponse)

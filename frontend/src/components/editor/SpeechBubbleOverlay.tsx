@@ -1,98 +1,42 @@
-/**
- * @license
- * SPDX-License-Identifier: Apache-2.0
- */
-
-import React from 'react';
+import React, { useLayoutEffect, useRef, useState } from 'react';
 import { DialogueBubble, NarrationCaption } from '../../types/comic';
 
-interface SpeechBubbleOverlayProps {
-  dialogue: DialogueBubble[];
-  captions: NarrationCaption[];
-  isRtl?: boolean;
-  onSelectBubble?: (bubbleId: string) => void;
-  selectedBubbleId?: string | null;
+/** Percent coordinates remain persisted as-is; clamping is display-only. */
+export function normalizedCoordinate(value: unknown, fallback = 50): number {
+  if (value == null || value === '') return fallback;
+  const number = typeof value === 'number' ? value : Number(value);
+  return Number.isFinite(number) ? Math.max(0, Math.min(100, number)) : fallback;
 }
-
-export const SpeechBubbleOverlay: React.FC<SpeechBubbleOverlayProps> = ({
-  dialogue,
-  captions,
-  isRtl = false,
-  onSelectBubble,
-  selectedBubbleId,
-}) => {
-  return (
-    <div className="absolute inset-0 pointer-events-none overflow-hidden select-none">
-      {/* Narration Captions */}
-      {captions.map((cap) => {
-        const posClass = {
-          'top-left': 'top-2 left-2',
-          'top-right': 'top-2 right-2',
-          'bottom-left': 'bottom-2 left-2',
-          'bottom-right': 'bottom-2 right-2',
-        }[cap.position] || 'top-2 left-2';
-
-        return (
-          <div
-            key={cap.id}
-            className={`absolute ${posClass} pointer-events-auto max-w-[80%] z-10`}
-          >
-            <div className="narration-box px-2.5 py-1 text-[11px] font-bold text-[#252238] shadow-sm leading-tight">
-              {cap.text}
-            </div>
-          </div>
-        );
-      })}
-
-      {/* Speech & Thought Bubbles */}
-      {dialogue.map((bubble) => {
-        const isSelected = selectedBubbleId === bubble.id;
-        const isUrdu = isRtl || /[\u0600-\u06FF]/.test(bubble.text);
-
-        return (
-          <div
-            key={bubble.id}
-            style={{
-              left: `${bubble.x}%`,
-              top: `${bubble.y}%`,
-            }}
-            onClick={(e) => {
-              e.stopPropagation();
-              if (onSelectBubble) onSelectBubble(bubble.id);
-            }}
-            className={`absolute pointer-events-auto transform -translate-x-1/2 -translate-y-1/2 cursor-pointer z-20 max-w-[75%] sm:max-w-[65%]`}
-          >
-            <div
-              className={`speech-bubble speech-bubble-bottom-pointer p-2.5 transition-transform ${
-                isSelected
-                  ? 'ring-2 ring-[#FFD447] ring-offset-2 scale-105'
-                  : 'hover:scale-[1.02]'
-              } ${bubble.type === 'thought' ? 'rounded-xl border-dashed' : ''} ${
-                bubble.type === 'shout' ? 'border-[3px] bg-[#FFFDF7]' : ''
-              }`}
-            >
-              {/* Speaker Name Tag */}
-              {bubble.speakerName && (
-                <div className="text-[9px] uppercase font-black tracking-wider text-[#5F5B70] mb-0.5 leading-none">
-                  {bubble.speakerName}
-                </div>
-              )}
-
-              {/* Bubble Text */}
-              <div
-                dir={isUrdu ? 'rtl' : 'ltr'}
-                className={`text-xs text-[#252238] font-bold leading-snug break-words ${
-                  isUrdu ? 'font-urdu text-sm' : ''
-                } ${bubble.type === 'shout' ? 'font-black uppercase tracking-wide' : ''} ${
-                  bubble.type === 'whisper' ? 'font-medium text-[#5F5B70]' : ''
-                }`}
-              >
-                {bubble.text}
-              </div>
-            </div>
-          </div>
-        );
-      })}
-    </div>
-  );
-};
+export function boundedCenter(value: number, extent: number, parent: number): number {
+  const half = parent > 0 ? Math.min(50, 50 * extent / parent + 2) : 25;
+  return Math.max(half, Math.min(100 - half, normalizedCoordinate(value)));
+}
+function PositionedBubble({ bubble, onSelect, selected }: { bubble: DialogueBubble; onSelect?: (id: string) => void; selected: boolean }) {
+  const element = useRef<HTMLDivElement>(null);
+  const [position, setPosition] = useState({ x: boundedCenter(bubble.x, 0, 0), y: boundedCenter(bubble.y, 0, 0) });
+  useLayoutEffect(() => {
+    const node = element.current, parent = node?.parentElement;
+    if (!node || !parent) return;
+    const measure = () => {
+      const next = { x: boundedCenter(bubble.x, node.offsetWidth, parent.clientWidth), y: boundedCenter(bubble.y, node.offsetHeight, parent.clientHeight) };
+      setPosition(previous => previous.x === next.x && previous.y === next.y ? previous : next);
+    };
+    const observer = new ResizeObserver(measure); observer.observe(node); observer.observe(parent); measure();
+    return () => observer.disconnect();
+  }, [bubble.x, bubble.y, bubble.text]);
+  const urdu = /[\u0600-\u06FF]/.test(bubble.text);
+  return <div ref={element} tabIndex={0} style={{ left: `${position.x}%`, top: `${position.y}%`, maxHeight: '96%', fontSize: 'clamp(1px, 2.5cqw, 16px)', padding: '1.5cqw' }}
+    className={`absolute w-max max-w-[70%] overflow-auto -translate-x-1/2 -translate-y-1/2 pointer-events-auto z-20 border-2 border-[#252238] bg-white rounded-xl break-words ${selected ? 'ring-2 ring-[#FFD447]' : ''} ${bubble.type === 'thought' ? 'border-dashed' : ''}`}
+    onClick={event => { event.stopPropagation(); onSelect?.(bubble.id); }} dir={urdu ? 'rtl' : 'ltr'}>
+    {bubble.speakerName && <div className="font-black" style={{ fontSize: '.75em' }}>{bubble.speakerName}</div>}
+    <div className={`font-bold leading-snug whitespace-pre-wrap ${urdu ? 'font-urdu' : ''} ${bubble.type === 'shout' ? 'uppercase font-black' : ''}`}>{bubble.text}</div>
+  </div>;
+}
+export const SpeechBubbleOverlay: React.FC<{ dialogue: DialogueBubble[]; captions: NarrationCaption[]; isRtl?: boolean; onSelectBubble?: (id: string) => void; selectedBubbleId?: string | null }> = ({ dialogue, captions, isRtl, onSelectBubble, selectedBubbleId }) =>
+  <div className="absolute inset-0 pointer-events-none" dir={isRtl ? 'rtl' : 'ltr'}>
+    {captions.map(cap => <div key={cap.id} tabIndex={0} dir={/[\u0600-\u06FF]/.test(cap.text) ? 'rtl' : 'ltr'}
+      className={`absolute pointer-events-auto max-w-[80%] max-h-[45%] overflow-auto border-2 border-[#252238] bg-[#FFD447] font-bold break-words whitespace-pre-wrap z-10 ${/[\u0600-\u06FF]/.test(cap.text) ? 'font-urdu' : ''}`}
+      style={{ fontSize: 'clamp(1px, 2.3cqw, 15px)', padding: '1cqw',
+        [cap.position.startsWith('bottom') ? 'bottom' : 'top']: '2%', [cap.position.endsWith('right') ? 'right' : 'left']: '2%' }}>{cap.text}</div>)}
+    {dialogue.map(bubble => <PositionedBubble key={bubble.id} bubble={bubble} onSelect={onSelectBubble} selected={selectedBubbleId === bubble.id} />)}
+  </div>;

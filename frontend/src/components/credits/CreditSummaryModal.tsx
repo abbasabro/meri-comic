@@ -3,11 +3,11 @@
  * SPDX-License-Identifier: Apache-2.0
  */
 
-import React, { useEffect, useState } from 'react';
+import React, { useEffect, useState, useSyncExternalStore } from 'react';
 import { Coins, X, ArrowUpRight, ArrowDownLeft, History } from 'lucide-react';
 import { CreditTransaction, User } from '../../types/comic';
 import { comicService } from '../../services/comicService';
-import { creditService } from '../../services/creditService';
+import { creditService, creditLabel } from '../../services/creditService';
 import { InkButton } from '../common/InkButton';
 
 interface CreditSummaryModalProps {
@@ -21,23 +21,19 @@ export const CreditSummaryModal: React.FC<CreditSummaryModalProps> = ({
   onClose,
   onOpenSubscription,
 }) => {
-  const [user, setUser] = useState<User | null>(null);
+  const balance = useSyncExternalStore(creditService.subscribe, creditService.snapshot);
+  const [loadError, setLoadError] = useState<string | null>(null);
   const [transactions, setTransactions] = useState<CreditTransaction[]>([]);
   const [loading, setLoading] = useState(true);
 
   const loadData = async () => {
     setLoading(true);
     try {
-      const [account, tx] = await Promise.all([creditService.getAccount(), creditService.getHistory()]);
-      const current = await comicService.getCurrentUser();
-      setUser({ ...current, availableCredits: account.balance });
-      setTransactions(tx.map((item) => ({ id: item.id, timestamp: item.created_at, amount: item.amount, type: item.amount > 0 ? 'top_up' : 'deduction', description: item.description || item.transaction_type })));
-    } catch {
-      const u = await comicService.getCurrentUser();
-      const tx = await comicService.getCreditHistory();
-      setUser(u);
-      setTransactions(tx);
-    }
+      const [, tx] = await Promise.all([creditService.getAccount(), creditService.getHistory()]);
+      setTransactions(tx.map(item => ({ id: item.id, timestamp: item.created_at, amount: item.amount, type: item.transaction_type === 'refund' ? 'refund' : item.amount > 0 ? 'top_up' : 'deduction', description: item.description || item.transaction_type })));
+      setLoadError(null);
+    } catch { setLoadError('Credit information is unavailable. Please try again.'); }
+
     setLoading(false);
   };
 
@@ -67,7 +63,7 @@ export const CreditSummaryModal: React.FC<CreditSummaryModalProps> = ({
               <h2 id="credits-modal-title" className="text-lg font-extrabold text-[#252238]">
                 Studio Credits & Usage
               </h2>
-              <p className="text-xs text-[#5F5B70]">App-level creation quota • Labelled MOCK</p>
+              <p className="text-xs text-[#5F5B70]">Backend-managed application credits</p>
             </div>
           </div>
           <button
@@ -81,6 +77,7 @@ export const CreditSummaryModal: React.FC<CreditSummaryModalProps> = ({
 
         {/* Content */}
         <div className="p-6 overflow-y-auto space-y-6">
+          {loadError && <p role="alert">{loadError}</p>}
           {/* Balance card */}
           <div className="p-5 bg-[#FFFFFF] border-2 border-[#252238] rounded flex flex-col sm:flex-row sm:items-center justify-between gap-4">
             <div>
@@ -89,12 +86,12 @@ export const CreditSummaryModal: React.FC<CreditSummaryModalProps> = ({
               </span>
               <div className="flex items-baseline gap-2 mt-1">
                 <span className="text-4xl font-extrabold text-[#252238]">
-                  {loading ? '…' : user?.availableCredits}
+                  {loading ? 'Loading...' : creditLabel({ availableCredits: balance.balance, creditStatus: balance.status })}
                 </span>
                 <span className="text-sm font-bold text-[#5F5B70]">credits</span>
               </div>
               <p className="text-xs text-[#5F5B70] mt-1 max-w-[45ch]">
-                Non-token abstraction. Sufficient for ~{Math.floor((user?.availableCredits || 0) / 6)} full 3-page comics.
+                Generation costs depend on the selected panel count. API dollars and application credits are separate.
               </p>
             </div>
 

@@ -1,13 +1,13 @@
-import React, { useEffect, useState } from 'react';
+import React, { useEffect, useState, useSyncExternalStore } from 'react';
 import { CheckCircle2, Coins, History, LockKeyhole } from 'lucide-react';
 import { InkButton } from '../common/InkButton';
-import { creditService, CreditTransaction } from '../../services/creditService';
+import { creditService, creditLabel, CreditTransaction } from '../../services/creditService';
 import { getPlanById, subscriptionCatalog } from '../../config/subscriptionCatalog';
 
 interface SubscriptionViewProps { onBackToStudio?: () => void; }
 
 export const SubscriptionView: React.FC<SubscriptionViewProps> = ({ onBackToStudio }) => {
-  const [balance, setBalance] = useState<number | null>(null);
+  const balance = useSyncExternalStore(creditService.subscribe, creditService.snapshot);
   const [history, setHistory] = useState<CreditTransaction[]>([]);
   const [selectedId, setSelectedId] = useState(subscriptionCatalog[1].id);
   const [loading, setLoading] = useState(true);
@@ -17,7 +17,7 @@ export const SubscriptionView: React.FC<SubscriptionViewProps> = ({ onBackToStud
   useEffect(() => {
     let active = true;
     Promise.all([creditService.getAccount(), creditService.getHistory()])
-      .then(([account, transactions]) => { if (active) { setBalance(account.balance); setHistory(transactions); } })
+      .then(([account, transactions]) => { if (active) { setHistory(transactions); } })
       .catch(() => { if (active) setError('Credit details are temporarily unavailable.'); })
       .finally(() => { if (active) setLoading(false); });
     return () => { active = false; };
@@ -29,7 +29,7 @@ export const SubscriptionView: React.FC<SubscriptionViewProps> = ({ onBackToStud
     <div className="grid grid-cols-1 md:grid-cols-3 gap-4">
       <div className="md:col-span-2 p-5 bg-[#FFFFFF] border-2 border-[#252238] rounded shadow-[2px_2px_0px_#252238]">
         <div className="flex items-center gap-2"><Coins className="w-5 h-5" /><span className="text-xs uppercase font-black tracking-wider">Current credit balance</span></div>
-        <div className="text-4xl font-black mt-3">{loading ? '…' : balance ?? '—'} <span className="text-sm text-[#5F5B70]">credits</span></div>
+        <div className="text-4xl font-black mt-3">{loading ? '…' : creditLabel({ availableCredits: balance.balance, creditStatus: balance.status })} <span className="text-sm text-[#5F5B70]">credits</span></div>
         <p className="text-xs text-[#5F5B70] mt-2">Subscription status: <strong>Not configured</strong></p>
       </div>
       <div className="p-5 bg-[#F3EFE4] border-2 border-[#252238] rounded"><LockKeyhole className="w-5 h-5 mb-2" /><p className="text-xs font-bold">Payments are not enabled.</p><p className="text-xs text-[#5F5B70] mt-1">Clicking a plan never grants credits. A verified payment and webhook will be required.</p></div>
