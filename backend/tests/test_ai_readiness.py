@@ -5,6 +5,7 @@ from types import SimpleNamespace
 from unittest.mock import Mock
 
 import pytest
+import httpx
 
 from app.core.errors import AppError
 from app.services import ai_readiness as readiness, generation
@@ -48,14 +49,14 @@ def test_openapi_uses_same_service_role_project_without_provider(monkeypatch):
 
 
 @pytest.mark.parametrize('defect', ['missing', 'types', 'names', 'defaults', 'returns', 'safe', 'overload', 'cache', 'cache_type'])
-def test_deployed_contract_defects_block_before_reservation_or_dispatch(monkeypatch, defect):
+@pytest.mark.parametrize('name', readiness.CONTRACTS)
+def test_deployed_contract_defects_block_before_reservation_or_dispatch(monkeypatch, defect, name):
     report, paths, call = deployment(monkeypatch)
-    name = 'complete_ai_panel_regeneration'
     entry = report['functions'][name][0]
     if defect == 'missing': report['functions'].pop(name)
     elif defect == 'overload': report['functions'][name].append(deepcopy(entry))
     elif defect == 'cache': paths.pop('/rpc/' + name)
-    elif defect == 'cache_type': paths['/rpc/' + name]['post']['parameters'][0]['schema']['properties']['p_asset'] = {'type': 'integer'}
+    elif defect == 'cache_type': paths['/rpc/' + name]['post']['parameters'][0]['schema']['properties'][entry['names'][0]] = {'type': 'integer'}
     elif defect in ('names', 'types'): entry[defect][0] = 'incompatible'
     elif defect == 'safe': entry['safe'] = False
     else: entry[defect] = 'incompatible'
@@ -118,3 +119,63 @@ def test_readiness_migration_is_catalog_only_and_service_role_only():
                   'from public,anon,authenticated', 'to service_role', "notify pgrst, 'reload schema'"]:
         assert guard in sql
     assert 'update public.' not in sql and 'insert into' not in sql
+
+
+@pytest.mark.parametrize('code,category,retry', [
+    ('42883', 'missing_function', False), ('PGRST202', 'rpc_not_exposed_or_signature', False),
+    ('PGRST203', 'incompatible_signature', False), ('42501', 'permission_denied', False),
+    ('08006', 'connectivity_unavailable', True), ('PGRST002', 'connectivity_unavailable', True),
+    ('503', 'connectivity_unavailable', True), ('57014', 'timeout', True),
+])
+def test_classified_capability_errors_are_bounded_and_sanitized(monkeypatch, caplog, code, category, retry):
+    class Failure(Exception): pass
+    exc = Failure('Authorization: Bearer secret https://private.invalid/?key=secret')
+    exc.code = code
+    call = Mock(side_effect=exc)
+    pause = Mock()
+    monkeypatch.setattr(readiness.db, 'rpc', call)
+    monkeypatch.setattr(readiness.time, 'sleep', pause)
+    with pytest.raises(AppError) as error:
+        readiness.ensure_database_ready()
+    assert category in error.value.message
+    assert call.call_count == (3 if retry else 1)
+    assert pause.call_count == (2 if retry else 0)
+    assert f'code={code}' in caplog.text and f'category={category}' in caplog.text
+    assert 'secret' not in caplog.text and 'private.invalid' not in error.value.message
+    assert 'Apply migrations only if verified missing' in error.value.message if not retry else 'temporary database' in error.value.message
+
+
+@pytest.mark.parametrize('phase', ['capability', 'openapi'])
+@pytest.mark.parametrize('failure', [httpx.ConnectError('secret'), httpx.ReadTimeout('secret'),
+    httpx.HTTPStatusError('secret', request=httpx.Request('GET', 'https://example.invalid'), response=httpx.Response(503))])
+def test_transient_readonly_probe_recovers_without_success_cache(monkeypatch, phase, failure):
+    report, paths, call = deployment(monkeypatch)
+    monkeypatch.setattr(readiness.time, 'sleep', Mock())
+    if phase == 'capability':
+        call.side_effect = [failure, SimpleNamespace(execute=lambda: SimpleNamespace(data=report))]
+    else:
+        monkeypatch.setattr(readiness, 'api_schema', Mock(side_effect=[failure, {'paths': paths}]))
+    readiness.ensure_database_ready()
+    assert call.call_count == 2
+
+
+@pytest.mark.parametrize('value', [None, [], {'version': 1}, {'version': 1, 'functions': []}])
+def test_malformed_capabilities_never_retry(monkeypatch, value):
+    call = Mock(return_value=SimpleNamespace(execute=lambda: SimpleNamespace(data=value)))
+    monkeypatch.setattr(readiness.db, 'rpc', call)
+    with pytest.raises(AppError, match='malformed_capability_response'):
+        readiness.ensure_database_ready()
+    call.assert_called_once()
+
+
+def test_readiness_client_has_own_timeout_and_no_hidden_retries(monkeypatch):
+    from importlib import import_module
+    module = import_module('app.db.supabase')
+    client = Mock()
+    factory = Mock(return_value=client)
+    monkeypatch.setattr(module, 'create_client', factory)
+    service = module.SupabaseService()
+    service.rpc('ai_generation_capabilities', {})
+    options = factory.call_args.kwargs['options']
+    assert options.postgrest_client_timeout == 10 and options.postgrest_client_retry is False
+    client.rpc.assert_called_once_with('ai_generation_capabilities', {})

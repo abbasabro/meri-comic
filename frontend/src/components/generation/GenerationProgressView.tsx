@@ -21,6 +21,7 @@ import { InkButton } from '../common/InkButton';
 import { Badge } from '../common/Badge';
 import { watchGeneration } from '../../services/watchGeneration';
 import { creditService } from '../../services/creditService';
+import { hasCompleteArtwork, pageState, panelPlaceholder } from '../../services/generationState';
 
 interface GenerationProgressViewProps {
   jobId: string;
@@ -43,43 +44,52 @@ export const GenerationProgressView: React.FC<GenerationProgressViewProps> = ({
   const [reload, setReload] = useState(0);
   const openEditor = useRef(onOpenEditor);
   const hydrated = useRef<ComicProject | null>(null);
+  const latestJob = useRef<GenerationJob | null>(null);
+  const retryLock = useRef(false);
   openEditor.current = onOpenEditor;
 
   useEffect(() => { setWatchJobId(jobId); }, [jobId]);
   // Independent, non-overlapping read loops, cancelled on navigation/job changes.
   useEffect(() => {
-    setError(null); setJob(null); setProject(null); hydrated.current = null;
+    setError(null); setJob(null); setProject(null); hydrated.current = null; latestJob.current = null;
     let lastStatus = '';
     return watchGeneration({ jobId: watchJobId, projectId,
       status: id => comicService.getJobStatus(id), hydrate: id => comicService.getProjectById(id),
-      onStatus: next => { setJob(next);
+      onStatus: next => { setJob(next); latestJob.current = next;
         if (next.panelStatuses?.length) {
           const states = new Map(next.panelStatuses.map(p => [p.id, p.status]));
           setProject(previous => previous && previous.pages.some(pg => pg.panels.some(p => states.has(p.id)))
             ? { ...previous, pages: previous.pages.map(pg => ({ ...pg, panels: pg.panels.map(p => ({ ...p, generationStatus: states.get(p.id) || p.generationStatus })) })) } : null);
         }
         if (lastStatus !== next.status) { lastStatus = next.status; void creditService.refresh(); } },
-      onProject: value => { hydrated.current = value; setProject(value); }, onError: setError,
+      onProject: value => {
+        const states = new Map(latestJob.current?.panelStatuses?.map(p => [p.id, p.status]));
+        const shown = { ...value, pages: value.pages.map(pg => ({ ...pg, panels: pg.panels.map(p => ({ ...p, generationStatus: states.get(p.id) || p.generationStatus })) })) };
+        hydrated.current = shown; setProject(shown);
+      }, onError: setError,
       onComplete: () => openEditor.current(projectId, hydrated.current || undefined),
     });
   }, [watchJobId, projectId, reload]);
 
   const handleRetryPanel = async (pageNumber: number, panelNumber: number) => {
-    if (!job || retrying) return;
+    if (!job || retryLock.current) return;
+    retryLock.current = true;
     setRetrying(true);
     try {
       const next = await comicService.retryFailedPanel(job.jobId, pageNumber, panelNumber);
       setJob(next); setWatchJobId(next.jobId);
     } catch (err: any) {
-      alert(err.message || 'Retry failed');
+      setError(err.message || 'Retry failed');
     } finally {
       setRetrying(false);
+      retryLock.current = false;
     }
   };
 
 
   const isCompleted = job?.status === 'completed';
   const isFailed = job?.status === 'failed';
+  const comicReady = isCompleted && project?.generationStatus === 'completed' && hasCompleteArtwork(project);
 
   return (
     <div className="max-w-6xl mx-auto p-4 lg:p-8 space-y-8">
@@ -92,7 +102,7 @@ export const GenerationProgressView: React.FC<GenerationProgressViewProps> = ({
           <div>
             <div className="flex items-center gap-2 mb-1">
               <span className="text-xs font-black uppercase tracking-wider text-[#5F5B70]">
-                Generation Pipeline • Job ID: {jobId.slice(0, 14)}
+                Generation Pipeline • Job ID: {watchJobId.slice(0, 14)}
               </span>
               <Badge status={job?.status || 'processing'} variant="filled" />
             </div>
@@ -175,6 +185,8 @@ export const GenerationProgressView: React.FC<GenerationProgressViewProps> = ({
           </span>
           <span className="text-xs font-bold text-[#5F5B70]">
             Panels Drawn: {job?.completedPanels ?? 0} of {job?.totalPanels ?? 0}
+            {job?.panelStatuses?.filter(p => p.status === 'processing').map(p =>
+              <span key={p.id} className="block">Current: Page {p.pageNumber}, Panel {p.panelNumber}</span>)}
           </span>
         </div>
 
@@ -195,13 +207,8 @@ export const GenerationProgressView: React.FC<GenerationProgressViewProps> = ({
                 </div>
 
                 <Badge
-                  status={
-                    page.panels.every((p) => p.generationStatus === 'completed')
-                      ? 'completed'
-                      : page.panels.some((p) => p.generationStatus === 'processing' || p.imageUrl)
-                      ? 'processing'
-                      : 'queued'
-                  }
+                  status={pageState(page.panels, job?.status === 'queued' || job?.status === 'processing')}
+                  customLabel={pageState(page.panels, job?.status === 'queued' || job?.status === 'processing') === 'failed' ? 'Incomplete' : undefined}
                   variant="outline"
                 />
               </div>
@@ -212,7 +219,9 @@ export const GenerationProgressView: React.FC<GenerationProgressViewProps> = ({
                 dir={project.readingDirection}
               >
                 {page.panels.map((panel) => {
-                  const isPanelFailed = panel.generationStatus === 'failed';
+                  const missing = !panel.imageUrl;
+                  const recoverable = missing && (isFailed || isCompleted);
+                  const isPanelFailed = missing && panel.generationStatus === 'failed';
 
                   const isPanelDone = panel.imageUrl && panel.generationStatus === 'completed';
 
@@ -227,20 +236,22 @@ export const GenerationProgressView: React.FC<GenerationProgressViewProps> = ({
                           <Badge status="failed" variant="outline" />
                         ) : isPanelDone ? (
                           <Badge status="completed" variant="filled" />
+                        ) : recoverable ? (
+                          <Badge status="pending" variant="outline" />
                         ) : (
                           <span className="text-[11px] text-[#5F5B70] flex items-center gap-1 font-semibold">
-                            {panel.generationStatus === 'processing' ? <><Loader2 className="w-3 h-3 animate-spin" /> Rendering...</> : <><Clock className="w-3 h-3" /> Queued</>}
+                            {panel.generationStatus === 'processing' ? <><Loader2 className="w-3 h-3 animate-spin" /> Rendering...</> : <><Clock className="w-3 h-3" /> {panel.generationStatus === 'queued' ? 'Queued' : 'Not generated'}</>}
                           </span>
                         )}
                       </div>
 
                       {/* Panel Canvas Area */}
                       <div className="aspect-[16/10] bg-[#F3EFE4] border-2 border-[#252238] rounded-xs overflow-hidden relative flex items-center justify-center">
-                        {isPanelFailed ? (
+                        {recoverable ? (
                           <div className="p-4 text-center space-y-2 bg-[#FFFDF7] w-full h-full flex flex-col items-center justify-center">
                             <AlertCircle className="w-6 h-6 text-[#252238]" />
                             <p className="text-[11px] text-[#252238] font-bold">
-                              Panel artwork generation failed
+                              {panel.generationStatus === 'failed' ? 'Panel artwork generation failed' : 'Panel artwork was not generated'}
                             </p>
                             <InkButton
                               size="sm"
@@ -249,7 +260,7 @@ export const GenerationProgressView: React.FC<GenerationProgressViewProps> = ({
                               onClick={() => handleRetryPanel(page.pageNumber, panel.panelNumber)}
                               disabled={retrying || job?.status === 'processing' || job?.status === 'queued'}
                             >
-                              Retry Panel
+                              {isPanelFailed ? 'Retry Panel' : 'Generate Missing Panel'} (2 Cr)
                             </InkButton>
                           </div>
                         ) : isPanelDone ? (
@@ -265,7 +276,7 @@ export const GenerationProgressView: React.FC<GenerationProgressViewProps> = ({
                               <Sparkles className="w-5 h-5 text-[#252238]" />
                             </div>
                             <span className="text-[11px] font-bold text-[#5F5B70]">
-                              {panel.generationStatus === 'processing' ? 'Generating artwork...' : 'Waiting in queue'}
+                              {panelPlaceholder(panel.generationStatus)}
                             </span>
                           </div>
                         )}
@@ -284,7 +295,8 @@ export const GenerationProgressView: React.FC<GenerationProgressViewProps> = ({
       </div>
 
       {/* Completion Banner */}
-      {isCompleted && (
+      {isCompleted && !comicReady && <p>Panel generation completed. This comic still has missing artwork; open the editor to recover the remaining panels.</p>}
+      {comicReady && (
         <div className="p-6 bg-[#FFD447] border-2 border-[#252238] shadow-[4px_4px_0px_#252238] rounded flex flex-col sm:flex-row sm:items-center justify-between gap-4">
           <div>
             <h3 className="text-lg font-black text-[#252238]">

@@ -94,7 +94,7 @@ export interface ComicPanel {
   imageUrl: string; // SVG or rendered image
   dialogue: DialogueBubble[];
   captions: NarrationCaption[];
-  generationStatus: 'queued' | 'processing' | 'completed' | 'failed';
+  generationStatus: 'pending' | 'queued' | 'processing' | 'completed' | 'failed';
   errorMessage?: string;
   aspectRatio?: 'landscape' | 'square' | 'portrait' | 'wide';
 }
@@ -148,6 +148,8 @@ export interface GenerationStage {
 }
 
 export interface GenerationJob {
+  jobType?: 'full_comic' | 'panel_regeneration';
+  targetPanelId?: string;
   jobId: string;
   projectId: string;
   currentStage: GenerationStageId;

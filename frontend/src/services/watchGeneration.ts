@@ -48,7 +48,12 @@ export function watchGeneration(options: {
         const project = await options.hydrate(options.projectId);
         if (stopped) return;
         if (!project) throw new Error('Comic unavailable');
-        if (snapshot.status === 'completed' && (project.pages.length !== project.pageCount || project.pages.some((page, i) =>
+        if (snapshot.status === 'completed' && snapshot.jobType === 'panel_regeneration') {
+          const target = project.pages.flatMap(page => page.panels).find(panel => panel.id === snapshot.targetPanelId);
+          if (!target?.imageUrl || target.generationStatus !== 'completed') throw new Error('Recovered artwork is not yet available');
+        }
+        const partialRecovery = snapshot.jobType === 'panel_regeneration' && project.generationStatus === 'failed';
+        if (snapshot.status === 'completed' && !partialRecovery && (project.pages.length !== project.pageCount || project.pages.some((page, i) =>
           page.panels.length !== project.panelsPerPage[i] || page.panels.some(p => !p.imageUrl || p.generationStatus !== 'completed')))) {
           throw new Error('Completed artwork is not yet available');
         }

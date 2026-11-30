@@ -61,7 +61,7 @@ OPENAI_IMAGE_QUALITY=low
 AI_GENERATION_ENABLED=true
 AI_MAX_OUTPUT_TOKENS=16000
 AI_REQUEST_TIMEOUT_SECONDS=180
-AI_DEVELOPMENT_BUDGET_USD=30
+AI_DEVELOPMENT_BUDGET_USD=5
 ```
 
 The default is disabled. No key is copied from `MERI_EVAL_OPENAI_API_KEY`. The same authorized API project key may be manually configured for production development if appropriate; never paste it into chat, Git, logs or frontend configuration. Settings load the backend `.env` by an absolute path. Restart the backend after changing configuration. AI-disabled or missing-key requests fail safely; ordinary draft saving does not require an AI key.
@@ -137,7 +137,7 @@ If storyboard generation fails before any artwork exists, reopening the draft pe
 
 ## 5. Development dollar accounting and failures
 
-- Cumulative authorization: **USD 30**, including prior evaluation commitments. Not a provider-enforced cap and not a target to spend.
+- Current cumulative development authorization: **USD 5** ($5 demonstrations and $20 future usage are reserved), including prior evaluation commitments. Not a provider-enforced cap and not a target to spend. Phase 4.3.1 inspected an effective local value of 30: the owner must lower the real environment value to 5 and restart; the assistant changed defaults/examples only. Owner November 24–30 analytics reported $0.20, 13,878 tokens and $5 November limit ($4.80 reported development remainder); this is separate from local usage accounting and current-month provider settings. No autonomous paid calls.
 - Production ledger: ignored local `backend/runtime/ai-usage.sqlite3`; evaluation ledger: existing ignored `backend/evaluation/results/cost-ledger.jsonl`. Preserve both across restarts. Do not erase accounting to restore headroom.
 - Each dispatch reserves an estimate atomically. A request with insufficient remaining headroom is rejected before network dispatch. Returned usage is reconciled, including on failed responses when present. Missing/invalid billing fields are unknown, never free; an unknown/reserved call blocks subsequent dispatch.
 - Standard rates retained from the [provider specification](ai-provider-integration-spec.md): text $0.10/M input, $0.01/M cached input and $0.50/M output; image-model text input $5/M, image input $8/M and output $30/M. Only the selected models/settings have approved costing.
@@ -217,7 +217,7 @@ cd D:\FYP\Meri_Comic\backend
 .\venv\Scripts\python.exe -m app.services.ai_budget --resolve-request ac99d23c-ae79-4d2b-86ec-06d67bbbd424 --confirmed-cost-usd 0 --confirm-billing-reviewed
 ```
 
-If its billed amount is different, supply that verified amount instead; if still unknown, do not resolve it. The command refuses an active dispatch, creates a consistent local backup, preserves the old summary in an appended reconciliation event, and makes repeated identical resolution harmless. Do not delete the ledger or increase the $30 budget.
+If its billed amount is different, supply that verified amount instead; if still unknown, do not resolve it. The command refuses an active dispatch, creates a consistent local backup, preserves the old summary in an appended reconciliation event, and makes repeated identical resolution harmless. Do not delete the ledger or increase the $5 development allocation without owner authorization.
 
 The inspected process environment contains an OPENAI_API_KEY different from the backend environment-file key. Pydantic process variables override the file. To deliberately use the key already configured privately in backend/.env, clear only the current shell's override (this neither prints nor edits any key) before restarting. An already-running server must be stopped first. If an IDE launches the server, also fix its inherited environment or start it from this shell.
 

@@ -74,6 +74,8 @@ class Storyboard(Closed):
     pages: list[PlannedPage] = Field(min_length=1, max_length=5)
 
     def validate_for(self, comic: dict, characters: list[dict]) -> "Storyboard":
+        if len(comic["panels_per_page"]) != comic["page_count"]:
+            raise ValueError("one independent panel count is required per page")
         names = [c.name for c in self.characters]
         if len(set(names)) != len(names):
             raise ValueError("character names must be unique")

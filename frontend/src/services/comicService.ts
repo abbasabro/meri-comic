@@ -26,6 +26,7 @@ import { generationApi } from './generationApi';
 import { creditService } from './creditService';
 import { apiRequest } from './apiClient';
 import { getSupabaseClient } from '../lib/supabase';
+import { panelState } from './generationState';
 
 export interface RefineStoryRequest {
   story: string;
@@ -100,14 +101,23 @@ export interface IComicService {
     projectId: string,
     pageNumber: number,
     panelNumber: number,
-    promptOverride?: string
-  ): Promise<{ panel: ComicPanel; creditsCharged: number; remainingCredits: number | null }>;
+    promptOverride?: string,
+    missingOnly?: boolean
+  ): Promise<{ panel: ComicPanel; project: ComicProject; creditsCharged: number; remainingCredits: number | null }>;
 
   // Uploads
   uploadReferenceImage(file: File): Promise<{ imageId: string; previewUrl: string }>;
 }
 
 class ComicServiceImpl implements IComicService {
+  private panelRequests = new Set<string>();
+
+  private async withPanelRequest<T>(projectId: string, action: () => Promise<T>): Promise<T> {
+    if (this.panelRequests.has(projectId)) throw new Error('A panel generation request is already in progress for this comic.');
+    this.panelRequests.add(projectId);
+    try { return await action(); }
+    finally { this.panelRequests.delete(projectId); }
+  }
   public resetToSeedData() {
     throw new Error('Demo reset does not modify persisted comics.');
   }
@@ -158,8 +168,12 @@ class ComicServiceImpl implements IComicService {
         const panels = (await contentApi.listPanels(page.id)).sort((a, b) => a.panel_number - b.panel_number);
         const hydratedPanels = await Promise.all(panels.map(async (panel) => {
           const [panelCharacters, textElements] = await Promise.all([contentApi.listPanelCharacters(panel.id), contentApi.listText(panel.id)]);
+          // Content reads cannot infer which pending panels an active job owns.
+          // Job polling adds queued display only for that job's actual targets.
+          const active = project.generationStatus === 'queued' || project.generationStatus === 'processing';
+          const state = panel.generation_status === 'pending' ? 'pending' : panelState(panel.generation_status, active);
           return {
-            id: panel.id, panelNumber: panel.panel_number, sceneDescription: panel.scene_description || '', characterIds: panelCharacters.map(character => character.id), imageUrl: panel.image_asset_id ? await generationApi.assetUrl(panel.image_asset_id) : '', generationStatus: panel.generation_status === 'pending' ? 'queued' as const : panel.generation_status,
+            id: panel.id, panelNumber: panel.panel_number, sceneDescription: panel.scene_description || '', characterIds: panelCharacters.map(character => character.id), imageUrl: panel.image_asset_id ? await generationApi.assetUrl(panel.image_asset_id) : '', generationStatus: state,
             dialogue: textElements.filter(element => element.element_type === 'speech_bubble').map(contentApi.fromText) as DialogueBubble[],
             captions: textElements.filter(element => element.element_type !== 'speech_bubble').map(contentApi.fromText) as NarrationCaption[],
           };
@@ -248,54 +262,69 @@ class ComicServiceImpl implements IComicService {
 
   async retryFailedPanel(jobId: string, pageNumber: number, panelNumber: number) {
     const job = await this.getJobStatus(jobId);
-    const project = await this.getProjectById(job.projectId);
-    const panel = project?.pages.find(p => p.pageNumber === pageNumber)?.panels.find(p => p.panelNumber === panelNumber);
-    if (!panel) throw new Error('Panel not found');
-    const result = await generationApi.regenerate(panel.id);
-    return generationApi.status(result.job_id);
+    return this.withPanelRequest(job.projectId, async () => {
+      const project = await this.getProjectById(job.projectId);
+      const panel = project?.pages.find(p => p.pageNumber === pageNumber)?.panels.find(p => p.panelNumber === panelNumber);
+      if (!panel) throw new Error('Panel not found');
+      if (!['failed', 'completed'].includes(job.status) || project?.generationStatus === 'processing' || project?.generationStatus === 'queued' || panel.imageUrl || !['pending', 'failed'].includes(panel.generationStatus)) {
+        throw new Error('Retry is only available for missing artwork after a failed job.');
+      }
+      const result = await generationApi.regenerate(panel.id);
+      void creditService.refresh();
+      return generationApi.status(result.job_id);
+    });
   }
 
   async cancelGenerationJob(_id: string): Promise<boolean> {
     throw new Error('An in-flight paid request cannot be cancelled safely. You may leave this view and reopen the comic later.');
   }
 
-  async regeneratePanel(projectId: string, pageNumber: number, panelNumber: number, promptOverride?: string) {
-    const project = await this.getProjectById(projectId);
-    const panel = project?.pages.find(p => p.pageNumber === pageNumber)?.panels.find(p => p.panelNumber === panelNumber);
-    if (!panel) throw new Error('Panel not found');
-    let jobId: string | undefined;
-    const readPanel = async () => {
-      const updated = await this.getProjectById(projectId);
-      return updated?.pages.flatMap(p => p.panels).find(p => p.id === panel.id);
-    };
-    try {
-      const { job_id } = await generationApi.regenerate(panel.id, promptOverride);
-      jobId = job_id;
-      void creditService.refresh();
-      for (let i = 0; i < 240; i++) {
-        const job = await generationApi.status(job_id);
-        if (job.status === 'failed') {
-          const persisted = await readPanel().catch(() => undefined);
-          throw new PanelRegenerationError(
-            `${job.error || 'Panel regeneration did not finalize successfully.'} ${persisted ? 'The latest saved panel has been reloaded; the job is still reported failed.' : 'Reload the saved panel to check persisted artwork.'} Do not submit another regeneration to recover a display.`, persisted, job_id);
-        }
-        if (job.status === 'completed') {
-          const replacement = await readPanel();
-          if (!replacement || replacement.generationStatus !== 'completed' || !replacement.imageUrl) throw new Error('Generation completed, but replacement artwork could not be loaded.');
-          // A balance read failure must not turn successful artwork into failure.
-          const account = await creditService.refresh();
-          return { panel: replacement, creditsCharged: 2, remainingCredits: account?.balance ?? null };
-        }
-        await new Promise(resolve => setTimeout(resolve, 2000));
+  async regeneratePanel(projectId: string, pageNumber: number, panelNumber: number, promptOverride?: string, missingOnly = false) {
+    return this.withPanelRequest(projectId, async () => {
+      const project = await this.getProjectById(projectId);
+      const panel = project?.pages.find(p => p.pageNumber === pageNumber)?.panels.find(p => p.panelNumber === panelNumber);
+      if (!project || !panel) throw new Error('Panel not found');
+      // A stale recovery button (another tab, or a lost response) must not
+      // replace artwork which has already finished. Reopen it without a POST.
+      if (missingOnly && (panel.imageUrl || panel.generationStatus === 'completed')) {
+        if (!panel.imageUrl) throw new PanelRegenerationError('Saved artwork could not be displayed. Reload the saved panel; no generation was submitted.', panel);
+        return { panel, project, creditsCharged: 0, remainingCredits: null };
       }
-      throw new Error('Regeneration is still running. Reload saved artwork/status; do not submit again.');
-    } catch (error) {
-      if (error instanceof PanelRegenerationError) throw error;
-      const persisted = await readPanel().catch(() => undefined);
-      throw new PanelRegenerationError(`${error instanceof Error ? error.message : 'Regeneration status could not be verified.'} Reload saved artwork/status before considering another paid request.`, persisted, jobId);
-    } finally {
-      void creditService.refresh();
-    }
+      let jobId: string | undefined;
+      const readPanel = async () => {
+        const updated = await this.getProjectById(projectId);
+        return updated?.pages.flatMap(p => p.panels).find(p => p.id === panel.id);
+      };
+      try {
+        const { job_id } = await generationApi.regenerate(panel.id, promptOverride);
+        jobId = job_id;
+        void creditService.refresh();
+        for (let i = 0; i < 240; i++) {
+          const job = await generationApi.status(job_id);
+          if (job.status === 'failed') {
+            const persisted = await readPanel().catch(() => undefined);
+            throw new PanelRegenerationError(
+              `${job.error || 'Panel regeneration did not finalize successfully.'} ${persisted ? 'The latest saved panel has been reloaded; the job is still reported failed.' : 'Reload the saved panel to check persisted artwork.'} Do not submit another regeneration to recover a display.`, persisted, job_id);
+          }
+          if (job.status === 'completed') {
+            const updated = await this.getProjectById(projectId);
+            const replacement = updated?.pages.flatMap(p => p.panels).find(p => p.id === panel.id);
+            if (!updated || !replacement || replacement.generationStatus !== 'completed' || !replacement.imageUrl) throw new Error('Generation completed, but replacement artwork could not be loaded.');
+            // A balance read failure must not turn successful artwork into failure.
+            const account = await creditService.refresh();
+            return { panel: replacement, project: updated, creditsCharged: 2, remainingCredits: account?.balance ?? null };
+          }
+          await new Promise(resolve => setTimeout(resolve, 2000));
+        }
+        throw new Error('Regeneration is still running. Reload saved artwork/status; do not submit again.');
+      } catch (error) {
+        if (error instanceof PanelRegenerationError) throw error;
+        const persisted = await readPanel().catch(() => undefined);
+        throw new PanelRegenerationError(`${error instanceof Error ? error.message : 'Regeneration status could not be verified.'} Reload saved artwork/status before considering another paid request.`, persisted, jobId);
+      } finally {
+        void creditService.refresh();
+      }
+    });
   }
 
   async uploadReferenceImage(file: File): Promise<{ imageId: string; previewUrl: string }> {

@@ -1,7 +1,9 @@
 import { apiRequest } from './apiClient';
 import { GenerationJob, GenerationStageId } from '../types/comic';
+import { panelState } from './generationState';
 
 interface JobRecord {
+  job_type?: GenerationJob['jobType']; target_panel_id?: string | null;
   id: string; comic_id: string; status: GenerationJob['status']; stage: string; progress: number;
   error_message: string | null; total_panels: number; completed_panels: number; failed_panels: number;
   panels?: Array<{ id: string; page_number: number; panel_number: number; generation_status: 'pending' | 'queued' | 'processing' | 'completed' | 'failed' }>;
@@ -25,8 +27,9 @@ export const generationApi = {
   async status(id: string): Promise<GenerationJob> {
     const job = await apiRequest<JobRecord>(`/api/v1/generation-jobs/${id}`);
     const current = job.status === 'completed' ? stages.length - 1 : Math.max(0, stages.findIndex(s => s[2] === job.stage));
-    return { jobId: job.id, projectId: job.comic_id, status: job.status, error: job.error_message || undefined,
-      panelStatuses: job.panels?.map(p => ({ id: p.id, pageNumber: p.page_number, panelNumber: p.panel_number, status: p.generation_status === 'pending' ? 'queued' : p.generation_status })),
+    return { jobId: job.id, projectId: job.comic_id, jobType: job.job_type, targetPanelId: job.target_panel_id || undefined, status: job.status, error: job.error_message || undefined,
+      panelStatuses: job.panels?.map(p => ({ id: p.id, pageNumber: p.page_number, panelNumber: p.panel_number,
+        status: panelState(p.generation_status, (job.status === 'queued' || job.status === 'processing') && (!job.target_panel_id || job.target_panel_id === p.id)) })),
       progress: job.progress, failedPanels: job.failed_panels, currentStage: stages[current][0], totalPanels: job.total_panels, completedPanels: job.completed_panels,
       startedAt: job.started_at, completedAt: job.completed_at || undefined,
       stages: stages.map(([id, label], index) => ({ id, label, description: label,

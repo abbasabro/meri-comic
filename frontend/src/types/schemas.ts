@@ -34,6 +34,8 @@ export const SettingsStepSchema = z.object({
   ]),
   dialogueLanguage: z.enum(['english', 'roman_urdu', 'urdu_script']),
   readingDirection: z.enum(['ltr', 'rtl']),
+}).refine(data => data.panelsPerPage.length === data.pageCount, {
+  message: 'Choose a panel count for every page', path: ['panelsPerPage'],
 });
 
 export type SettingsStepValues = z.infer<typeof SettingsStepSchema>;

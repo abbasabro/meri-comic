@@ -10,6 +10,7 @@ import { StepSettings } from './StepSettings';
 import { StepCharacters } from './StepCharacters';
 import { StepReview } from './StepReview';
 import { comicService } from '../../services/comicService';
+import { SettingsStepSchema } from '../../types/schemas';
 
 interface CreateWizardProps {
   user: User | null;
@@ -104,6 +105,7 @@ export const CreateWizard: React.FC<CreateWizardProps> = ({
         panelsPerPage: draft.panelsPerPage || [2, 4, 3],
       };
 
+      SettingsStepSchema.parse(fullProject);
       const created = persisted.current ? await comicService.getProjectById(persisted.current) : await comicService.createProject(fullProject);
       if (!created) throw new Error('Saved draft could not be loaded');
       if (!persisted.current) {

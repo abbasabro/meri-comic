@@ -34,6 +34,7 @@ import { PanelInspector } from './PanelInspector';
 import { InkButton } from '../common/InkButton';
 import { Badge } from '../common/Badge';
 import { ConfirmDialog } from '../common/ConfirmDialog';
+import { hasCompleteArtwork, pageState } from '../../services/generationState';
 
 interface ComicEditorViewProps {
   projectId: string;
@@ -63,6 +64,7 @@ export const ComicEditorView: React.FC<ComicEditorViewProps> = ({
   const [generationError, setGenerationError] = useState<string | null>(null);
   const [reloadingPanel, setReloadingPanel] = useState(false);
   const saving = useRef(false);
+  const regenerating = useRef(false);
   const latestProject = useRef(project);
   latestProject.current = project;
 
@@ -177,7 +179,7 @@ export const ComicEditorView: React.FC<ComicEditorViewProps> = ({
         imageUrl: '',
         dialogue: [],
         captions: [],
-        generationStatus: 'queued',
+        generationStatus: 'pending',
       }))
     };
 
@@ -207,7 +209,8 @@ export const ComicEditorView: React.FC<ComicEditorViewProps> = ({
   };
 
   const handleRegeneratePanel = async (promptOverride?: string) => {
-    if (!activePanel || isRegenerating || saving.current) return;
+    if (!activePanel || regenerating.current || saving.current) return;
+    regenerating.current = true;
     setGenerationError(null);
     setIsRegenerating(true);
     try {
@@ -219,9 +222,10 @@ export const ComicEditorView: React.FC<ComicEditorViewProps> = ({
         project.id,
         activePage.pageNumber,
         activePanel.panelNumber,
-        promptOverride
+        promptOverride,
+        !activePanel.imageUrl && ['pending', 'failed'].includes(activePanel.generationStatus)
       );
-      setProject(previous => previous ? { ...previous, pages: previous.pages.map(pg => ({ ...pg, panels: pg.panels.map(p => p.id === result.panel.id ? result.panel : p) })) } : previous);
+      setProject(result.project);
     } catch (err: any) {
       if (err instanceof PanelRegenerationError && err.panel) {
         const persisted = err.panel;
@@ -230,6 +234,7 @@ export const ComicEditorView: React.FC<ComicEditorViewProps> = ({
       }
       setGenerationError(err.message || 'Regeneration could not be verified. Reload saved artwork before another paid request.');
     } finally {
+      regenerating.current = false;
       setIsRegenerating(false);
       void creditService.refresh();
     }
@@ -237,8 +242,10 @@ export const ComicEditorView: React.FC<ComicEditorViewProps> = ({
 
   const handleTogglePublish = async () => {
     const nextVis: ProjectVisibility = project.visibility === 'public' ? 'private' : 'public';
-    const updated = await comicService.setProjectVisibility(project.id, nextVis);
-    setProject(updated);
+    try {
+      const updated = await comicService.setProjectVisibility(project.id, nextVis);
+      setProject(previous => previous ? { ...previous, ...updated, pages: previous.pages, characters: previous.characters } : previous);
+    } catch (error: any) { setGenerationError(error.message || 'Publication could not be updated.'); }
   };
 
   const handleBackAttempt = () => {
@@ -281,6 +288,7 @@ export const ComicEditorView: React.FC<ComicEditorViewProps> = ({
               {project.title}
             </h2>
             <div className="flex items-center gap-2 text-[10px] text-[#5F5B70] font-semibold">
+              <Badge status={project.generationStatus} variant="outline" />
               <span>{project.genre} • {project.artStyle}</span>
               <span>•</span>
               <span>{project.readingDirection.toUpperCase()}</span>
@@ -300,8 +308,8 @@ export const ComicEditorView: React.FC<ComicEditorViewProps> = ({
             size="sm"
             icon={project.visibility === 'public' ? <Lock className="w-3.5 h-3.5" /> : <Globe className="w-3.5 h-3.5" />}
             onClick={handleTogglePublish}
-            disabled={project.visibility !== 'public' && project.generationStatus !== 'completed'}
-            title={project.visibility !== 'public' && project.generationStatus !== 'completed' ? 'Only completed comics can be published' : undefined}
+            disabled={isRegenerating || hasUnsavedChanges || (project.visibility !== 'public' && (project.generationStatus !== 'completed' || !hasCompleteArtwork(project)))}
+            title={project.visibility !== 'public' && (project.generationStatus !== 'completed' || !hasCompleteArtwork(project)) ? 'Only completed comics can be published' : undefined}
           >
             {project.visibility === 'public' ? 'Make Private' : 'Publish Comic'}
           </InkButton>
@@ -310,6 +318,7 @@ export const ComicEditorView: React.FC<ComicEditorViewProps> = ({
             variant="primary"
             size="sm"
             icon={<Save className="w-3.5 h-3.5" />}
+            disabled={isRegenerating}
             onClick={async () => {
               if (saving.current || isRegenerating) return;
               saving.current = true;
@@ -335,8 +344,7 @@ export const ComicEditorView: React.FC<ComicEditorViewProps> = ({
             const saved = await comicService.getProjectById(project.id);
             const persisted = saved?.pages.flatMap(pg => pg.panels).find(p => p.id === activePanel?.id);
             if (!persisted) throw new Error('Saved panel is unavailable.');
-            setProject(previous => previous ? { ...previous, pages: previous.pages.map(pg => ({ ...pg,
-              panels: pg.panels.map(p => p.id === persisted.id ? persisted : p) })) } : previous);
+            setProject(saved);
             void creditService.refresh();
           } catch { setGenerationError('Saved panel could not be reloaded. Reopen this comic from My Comics; do not generate again for recovery.'); }
           finally { setReloadingPanel(false); }
@@ -356,7 +364,7 @@ export const ComicEditorView: React.FC<ComicEditorViewProps> = ({
             </span>
             <button
               onClick={handleAddPage}
-              disabled={project.pages.length >= 5}
+              disabled={isRegenerating || project.pages.length >= 5}
               className="p-1 border border-[#252238] rounded bg-[#FFFDF7] hover:bg-[#FFD447] disabled:opacity-40"
               title="Add Page"
             >
@@ -384,6 +392,7 @@ export const ComicEditorView: React.FC<ComicEditorViewProps> = ({
                     <span>Page {pg.pageNumber}</span>
                     <span className="text-[10px] text-[#5F5B70]">{pg.panels.length} panels</span>
                   </div>
+                  <Badge status={pageState(pg.panels, false)} customLabel={pageState(pg.panels, false) === 'failed' ? 'Incomplete' : undefined} variant="outline" />
 
                   {/* Thumbnail Plate */}
                   <div className="pointer-events-none" aria-hidden="true">
@@ -398,6 +407,7 @@ export const ComicEditorView: React.FC<ComicEditorViewProps> = ({
             <div className="p-3 border-t-2 border-[#252238] bg-[#F3EFE4]">
               <button
                 onClick={handleDeleteCurrentPage}
+                disabled={isRegenerating}
                 className="w-full py-1 text-xs font-bold text-[#252238] hover:underline flex items-center justify-center gap-1.5"
               >
                 <Trash2 className="w-3.5 h-3.5" /> Delete Page {activePage.pageNumber}
@@ -422,7 +432,7 @@ export const ComicEditorView: React.FC<ComicEditorViewProps> = ({
 
         {/* Right Column: Panel Inspector */}
         {!isReadingPreview && activePanel && (
-          <fieldset disabled={isRegenerating} className="contents"><PanelInspector
+          <fieldset disabled={isRegenerating} className="contents"><PanelInspector key={activePanel.id}
             panel={activePanel}
             characters={project.characters}
             availableCredits={user?.availableCredits ?? null}

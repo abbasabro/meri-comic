@@ -34,6 +34,7 @@ def png(width=1024, height=1024):
 
 @pytest.fixture
 def enabled(monkeypatch, tmp_path):
+    monkeypatch.setattr(settings, 'AI_DEVELOPMENT_BUDGET_USD', 5)
     monkeypatch.setattr(settings, 'AI_GENERATION_ENABLED', True)
     monkeypatch.setattr(settings, 'OPENAI_API_KEY', 'unit-test-only')
     monkeypatch.setattr(ai_budget, 'LEDGER', tmp_path / 'ledger.sqlite3')
@@ -97,7 +98,7 @@ def test_usage_is_unknown_for_missing_or_inconsistent_billable_fields():
 
 
 def test_budget_cumulative_evaluation_unknown_and_overrun(enabled):
-    ai_budget.EVALUATION_LEDGER.write_text(json.dumps({'request_id': 'old', 'event': 'reserved', 'estimated_cost_usd': 29.9}) + '\n')
+    ai_budget.EVALUATION_LEDGER.write_text(json.dumps({'request_id': 'old', 'event': 'reserved', 'estimated_cost_usd': 4.9}) + '\n')
     with pytest.raises(AppError, match='insufficient'):
         ai_budget.reserve(.11, 'image', 'test')
     request_id = ai_budget.reserve(.05, 'text', 'test')
@@ -215,7 +216,7 @@ def test_full_job_persists_dynamic_plan_and_sequential_panels(monkeypatch):
     monkeypatch.setattr(generation.db, 'table', lambda *args: Claim())
     monkeypatch.setattr(generation, 'job_owned', lambda *args: job)
     monkeypatch.setattr(generation, '_get_owned', lambda *args: comic)
-    monkeypatch.setattr(generation, 'rows', lambda *args, **kwargs: [character])
+    monkeypatch.setattr(generation, 'rows', lambda table, **kwargs: [character] if table == 'characters' else [{'character_id': character['id']}])
     monkeypatch.setattr(generation, 'update', lambda *args: None)
     def text(prompt, schema, **kwargs):
         assert 'Accepted story.' in prompt and 'urdu_script' in prompt

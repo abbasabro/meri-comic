@@ -17,7 +17,7 @@ import {
 import { GenerationStatus, ProjectVisibility } from '../../types/comic';
 
 interface BadgeProps {
-  status?: GenerationStatus | ProjectVisibility | 'saving' | 'saved' | 'save_failed';
+  status?: GenerationStatus | ProjectVisibility | 'pending' | 'saving' | 'saved' | 'save_failed';
   customLabel?: string;
   customIcon?: React.ReactNode;
   variant?: 'outline' | 'filled' | 'recessed';
@@ -35,6 +35,10 @@ export const Badge: React.FC<BadgeProps> = ({
   let icon = customIcon;
 
   switch (status) {
+    case 'pending':
+      label = label || 'Not generated';
+      icon = icon || <Clock className="w-3.5 h-3.5" />;
+      break;
     case 'completed':
       label = label || 'Completed';
       icon = icon || <CheckCircle2 className="w-3.5 h-3.5" />;

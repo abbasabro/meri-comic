@@ -18,7 +18,7 @@ class Settings(BaseSettings):
     AI_GENERATION_ENABLED: bool = False
     AI_MAX_OUTPUT_TOKENS: int = Field(default=16000, ge=4000, le=32000)
     AI_REQUEST_TIMEOUT_SECONDS: int = Field(default=180, ge=30, le=600)
-    AI_DEVELOPMENT_BUDGET_USD: float = Field(default=30, gt=0, le=30)
+    AI_DEVELOPMENT_BUDGET_USD: float = Field(default=5, gt=0, le=30)
     APP_ENV: str = "development"
     SUPABASE_JWKS_URL: str | None = None
     SUPABASE_JWT_ISSUER: str | None = None

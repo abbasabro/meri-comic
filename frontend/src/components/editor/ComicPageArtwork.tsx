@@ -1,6 +1,7 @@
 import React from 'react';
 import { ComicPage, ComicPanel, ReadingDirection } from '../../types/comic';
 import { SpeechBubbleOverlay } from './SpeechBubbleOverlay';
+import { panelPlaceholder } from '../../services/generationState';
 
 /** One intrinsic artwork geometry for editor, reader, full screen and thumbnails. */
 export function ComicPageArtwork({ page, readingDirection, selectedPanelNumber, onSelectPanel, preview = false }:
@@ -25,7 +26,7 @@ function ArtworkPanel({ panel, readingDirection, selected, onSelect }:
   return <div onClick={onSelect ? () => onSelect(panel.panelNumber) : undefined} className={`relative min-w-0 border-2 border-[#252238] bg-white ${selected ? 'ring-4 ring-[#FFD447]' : ''}`}
     style={{ containerType: 'inline-size' }} data-panel={panel.panelNumber}>
     {panel.imageUrl ? <img src={panel.imageUrl} alt={`Panel ${panel.panelNumber}: ${panel.sceneDescription}`}
-      className="block w-full h-auto object-contain" /> : <div className="aspect-square flex items-center justify-center p-3 bg-[#F3EFE4]">Artwork {panel.generationStatus}</div>}
+      className="block w-full h-auto object-contain" /> : <div className="aspect-square flex items-center justify-center p-3 bg-[#F3EFE4]">{panelPlaceholder(panel.generationStatus)}</div>}
     <SpeechBubbleOverlay dialogue={panel.dialogue} captions={panel.captions} isRtl={readingDirection === 'rtl'} />
     {onSelect && <button aria-label={`Select panel ${panel.panelNumber}`} onClick={event => { event.stopPropagation(); onSelect(panel.panelNumber); }}
       className="absolute top-1 left-1 min-w-11 min-h-11 border border-[#252238] bg-[#FFFDF7] font-bold">#{panel.panelNumber}</button>}

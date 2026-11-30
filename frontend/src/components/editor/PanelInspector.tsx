@@ -61,6 +61,7 @@ export const PanelInspector: React.FC<PanelInspectorProps> = ({
   const [regenPromptOverride, setRegenPromptOverride] = useState('');
 
   const REGEN_COST = 2;
+  const actionLabel = panel.imageUrl ? 'Regenerate Panel' : panel.generationStatus === 'failed' ? 'Retry Panel' : 'Generate Missing Panel';
   const hasCreditsForRegen = availableCredits != null && availableCredits >= REGEN_COST;
 
   const handleSaveSceneDesc = () => {
@@ -238,8 +239,9 @@ export const PanelInspector: React.FC<PanelInspectorProps> = ({
                   <textarea
                     rows={2}
                     value={bubble.text}
+                    dir="auto"
                     onChange={(e) => onUpdateDialogue(bubble.id, { text: e.target.value })}
-                    className="w-full p-2 bg-[#FFFFFF] border border-[#252238] rounded text-xs text-[#252238] font-bold"
+                    className={`comic-lettering w-full p-2 bg-[#FFFFFF] border border-[#252238] rounded text-xs text-[#252238] font-bold ${/[\u0600-\u06FF]/.test(bubble.text) ? 'font-urdu' : ''}`}
                   />
 
                   {/* Position coordinates sliders */}
@@ -296,8 +298,9 @@ export const PanelInspector: React.FC<PanelInspectorProps> = ({
                 <input
                   type="text"
                   value={cap.text}
+                  dir="auto"
                   onChange={(e) => onUpdateCaption(cap.id, e.target.value)}
-                  className="flex-1 px-2 py-1 bg-[#FFFFFF] border border-[#252238] rounded text-xs font-medium text-[#252238]"
+                  className={`comic-lettering min-w-0 flex-1 px-2 py-1 bg-[#FFFFFF] border border-[#252238] rounded text-xs font-medium text-[#252238] ${/[\u0600-\u06FF]/.test(cap.text) ? 'font-urdu' : ''}`}
                 />
                 <button
                   onClick={() => onDeleteCaption(cap.id)}
@@ -329,7 +332,7 @@ export const PanelInspector: React.FC<PanelInspectorProps> = ({
           {showRegenConfirm ? (
             <div className="p-3 bg-[#FFFDF7] border-2 border-[#252238] rounded space-y-3">
               <div className="text-xs font-bold text-[#252238]">
-                Confirm Inking Regeneration ({REGEN_COST} Credits)
+                Confirm {actionLabel} ({REGEN_COST} Credits)
               </div>
               <input
                 type="text"
@@ -368,7 +371,7 @@ export const PanelInspector: React.FC<PanelInspectorProps> = ({
               onClick={() => setShowRegenConfirm(true)}
               disabled={isRegenerating || !hasCreditsForRegen}
             >
-              {isRegenerating ? 'Inking Panel…' : `Regenerate Panel (${REGEN_COST} Cr)`}
+              {isRegenerating ? 'Inking Panel…' : `${actionLabel} (${REGEN_COST} Cr)`}
             </InkButton>
           )}
 

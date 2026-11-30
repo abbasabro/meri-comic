@@ -53,3 +53,23 @@ it('maps completed terminal progress to completed stages', async () => {
   const result = await generationApi.status('job');
   expect(result.currentStage).toBe('saving'); expect(result.stages.every(s => s.status === 'completed')).toBe(true);
 });
+
+it('preserves unattempted vs failed terminal panel states after refresh', async () => {
+  request.mockResolvedValue({ id: 'job', comic_id: 'comic', status: 'failed', stage: 'failed', progress: 62,
+    total_panels: 5, completed_panels: 3, failed_panels: 1,
+    panels: ['completed', 'completed', 'completed', 'failed', 'pending'].map((state, n) => ({ id: String(n), page_number: n < 2 ? 1 : 2, panel_number: n + 1, generation_status: state })) });
+  for (let refresh = 0; refresh < 2; refresh++) {
+    const result = await generationApi.status('job');
+    expect(result.status).toBe('failed'); expect(result.progress).toBe(62);
+    expect(result.panelStatuses?.map(p => p.status)).toEqual(['completed', 'completed', 'completed', 'failed', 'pending']);
+    expect(result.stages.some(s => s.status === 'in_progress')).toBe(false);
+  }
+});
+
+it('never queues unrelated missing panels during single-panel recovery', async () => {
+  request.mockResolvedValue({ id: 'recovery', comic_id: 'comic', job_type: 'panel_regeneration', target_panel_id: 'target', status: 'queued', stage: 'queued', progress: 0,
+    panels: ['target', 'unattempted'].map(id => ({ id, page_number: 2, panel_number: 1, generation_status: 'pending' })) });
+  const result = await generationApi.status('recovery');
+  expect(result.panelStatuses?.map(p => p.status)).toEqual(['queued', 'pending']);
+  expect(result.jobType).toBe('panel_regeneration'); expect(result.targetPanelId).toBe('target');
+});

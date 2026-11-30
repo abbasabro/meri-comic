@@ -12,6 +12,7 @@ from fastapi.testclient import TestClient
 from app.core.config import settings
 from app.core.security import token_verifier
 from app.main import app
+from app.db.supabase import db
 
 
 TEST_SECRET = "test-only-secret-0123456789abcdef0123456789abcdef0123456789abcdef"
@@ -19,6 +20,13 @@ TEST_SECRET = "test-only-secret-0123456789abcdef0123456789abcdef0123456789abcdef
 
 @pytest.fixture
 def client(monkeypatch):
+    # auth/me also hydrates display_name; do not fall through to live Supabase.
+    class ProfileQuery:
+        def select(self, *args): return self
+        def eq(self, *args): return self
+        def maybe_single(self): return self
+        def execute(self): return SimpleNamespace(data={'display_name': 'Test creator'})
+    monkeypatch.setattr(db, 'table', lambda name: ProfileQuery())
     monkeypatch.setattr(settings, "SUPABASE_JWT_SECRET", TEST_SECRET)
     monkeypatch.setattr(settings, "SUPABASE_JWT_AUDIENCE", "authenticated")
     with TestClient(app) as test_client:

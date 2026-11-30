@@ -51,3 +51,21 @@ it('preserves failed terminal status and partial content without automatic retry
   expect(result.status).toHaveBeenCalledOnce(); expect(result.onProject).toHaveBeenCalledWith(project);
   expect(result.onComplete).not.toHaveBeenCalled();
 });
+
+it('opens persisted partial comic after a successful panel recovery without requiring full-comic regeneration', async () => {
+  const partial = { ...project, generationStatus: 'failed', pages: [{ panels: [
+    { id: 'target', imageUrl: 'recovered.png', generationStatus: 'completed' }, { imageUrl: '', generationStatus: 'pending' },
+  ] }] } as ComicProject;
+  const result = observe(vi.fn().mockResolvedValue({ ...job('completed'), jobType: 'panel_regeneration', targetPanelId: 'target' }), vi.fn().mockResolvedValue(partial));
+  await vi.advanceTimersByTimeAsync(10000);
+  expect(result.onComplete).toHaveBeenCalledOnce(); expect(result.onProject).toHaveBeenCalledWith(partial);
+  expect(result.onError).not.toHaveBeenCalledWith(expect.any(String));
+});
+
+it('requires the recovered target artwork before opening an incomplete comic', async () => {
+  const partial = { ...project, generationStatus: 'failed' } as ComicProject;
+  const result = observe(vi.fn().mockResolvedValue({ ...job('completed'), jobType: 'panel_regeneration', targetPanelId: 'unavailable-target' }), vi.fn().mockResolvedValue(partial));
+  await vi.advanceTimersByTimeAsync(60000);
+  expect(result.onComplete).not.toHaveBeenCalled(); expect(result.hydrate).toHaveBeenCalledTimes(3);
+  expect(result.onError).toHaveBeenCalledWith(expect.stringContaining('do not generate again'));
+});

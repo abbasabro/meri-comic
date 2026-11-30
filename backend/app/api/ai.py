@@ -21,7 +21,8 @@ def refine_story(payload: RefineRequest, user: AuthenticatedUser = Depends(get_c
         _get_owned(payload.comic_id, user)
     result, usage = provider.text(
         "Refine this story for a comic. Preserve its meaning, named characters and core events. Improve clarity and coherence without adding a different plot. "
-        "Return refined_story in the specified input language; roman_urdu means Urdu in Latin letters. Do not translate to a different language. "
+        "Return refined_story in the specified input language: english means English; roman_urdu means readable Urdu in Latin letters; "
+        "urdu_script means natural Urdu in joined Urdu script, never Latin transliteration. Avoid unnecessary English mixing. Do not translate to a different language. "
         + payload.model_dump_json(exclude={"comic_id"}), Refinement, purpose=f"refinement:{user.id}", output_tokens=6000)
     return {"original_story": payload.original_story, "refined_story": result.refined_story, "usage": usage}
 

@@ -7,7 +7,7 @@ import { comicService, PanelRegenerationError } from './comicService';
 vi.mock('./comicApi', () => ({ comicApi: { get: vi.fn() } }));
 vi.mock('./contentApi', () => ({ contentApi: { listCharacters: vi.fn(), listPages: vi.fn(), listPanels: vi.fn(), listPanelCharacters: vi.fn(), listText: vi.fn(), fromText: (text: any) => ({ text: text.content }) } }));
 vi.mock('./generationApi', () => ({ generationApi: { assetUrl: vi.fn(), start: vi.fn(), status: vi.fn(), regenerate: vi.fn() } }));
-vi.mock('./creditService', () => ({ creditService: { refresh: vi.fn() } }));
+vi.mock('./creditService', () => ({ creditService: { refresh: vi.fn(), getAccount: vi.fn() } }));
 beforeEach(() => {
   vi.useFakeTimers(); vi.clearAllMocks();
   vi.mocked(comicApi.get).mockResolvedValue({ id: 'comic', pageCount: 1, panelsPerPage: [2] } as any);
@@ -17,6 +17,32 @@ beforeEach(() => {
   vi.mocked(contentApi.listPanelCharacters).mockResolvedValue([]);
   vi.mocked(contentApi.listText).mockResolvedValue([{ element_type: 'narration', content: 'Persisted narration' }] as any);
   vi.mocked(generationApi.assetUrl).mockResolvedValue('/mock-artwork.png');
+});
+
+it.each([[2], [2, 3], [2, 4, 3], [6, 6, 6, 6, 6]].map(counts => ({ counts })))('hydrates exact independent counts after repeated reads: $counts', async ({ counts }) => {
+  vi.mocked(comicApi.get).mockResolvedValue({ id: 'comic', pageCount: counts.length, panelsPerPage: counts, readingDirection: 'rtl' } as any);
+  vi.mocked(contentApi.listPages).mockResolvedValue(counts.map((_, n) => ({ id: `page-${n}`, page_number: n + 1 })).reverse() as any);
+  vi.mocked(contentApi.listPanels).mockImplementation(async id => counts[Number(id.split('-')[1])]
+    ? Array.from({ length: counts[Number(id.split('-')[1])] }, (_, n) => ({ id: `${id}-${n}`, panel_number: n + 1, image_asset_id: 'asset', generation_status: 'completed' })).reverse() as any : []);
+  for (let read = 0; read < 2; read++) {
+    const result = await comicService.getProjectById('comic');
+    expect(result?.pages.map(p => p.panels.length)).toEqual(counts);
+    expect(result?.pages.map(p => p.pageNumber)).toEqual(counts.map((_, n) => n + 1));
+    result?.pages.forEach(page => expect(page.panels.map(p => p.panelNumber)).toEqual(page.panels.map((_, n) => n + 1)));
+  }
+  expect(generationApi.start).not.toHaveBeenCalled(); expect(generationApi.regenerate).not.toHaveBeenCalled();
+});
+
+it.each([{ counts: [2], credits: 6 }, { counts: [2, 3], credits: 12 }, { counts: [2, 4, 3], credits: 20 }, { counts: [6, 6, 6, 6, 6], credits: 62 }])('estimates $credits credits for $counts', async ({ counts, credits }) => {
+  vi.mocked(creditService.getAccount).mockResolvedValue({ balance: 90 } as any);
+  const result = await comicService.getCreditBreakdown({ panelsPerPage: counts } as any);
+  expect(result.totalEstimated).toBe(credits);
+});
+
+it('refuses missing-artwork retry on a successful panel', async () => {
+  vi.mocked(generationApi.status).mockResolvedValue({ projectId: 'comic', status: 'failed' } as any);
+  await expect(comicService.retryFailedPanel('job', 1, 1)).rejects.toThrow('missing artwork');
+  expect(generationApi.regenerate).not.toHaveBeenCalled();
 });
 afterEach(() => vi.useRealTimers());
 it('refreshes replaced page IDs and hydrates existing artwork/text without generating', async () => {
@@ -102,4 +128,70 @@ it('does not resubmit paid generation when completed-panel hydration fails', asy
   vi.mocked(comicApi.get).mockResolvedValueOnce({ id: 'comic' } as any).mockRejectedValue(new Error('read unavailable'));
   await expect(comicService.regeneratePanel('comic', 1, 1)).rejects.toBeInstanceOf(PanelRegenerationError);
   expect(generationApi.regenerate).toHaveBeenCalledOnce(); expect(creditService.refresh).toHaveBeenCalledTimes(2);
+});
+
+it.each(['pending', 'failed'] as const)('recovers %s artwork through atomic regeneration and reloads parent completion', async initial => {
+  vi.mocked(comicApi.get).mockResolvedValueOnce({ id: 'comic', pageCount: 1, panelsPerPage: [2], readingDirection: 'rtl', generationStatus: 'failed' } as any)
+    .mockResolvedValue({ id: 'comic', pageCount: 1, panelsPerPage: [2], readingDirection: 'rtl', generationStatus: 'completed' } as any);
+  const good = { id: 'untouched', panel_number: 1, image_asset_id: 'existing', generation_status: 'completed' };
+  vi.mocked(contentApi.listPanels).mockResolvedValueOnce([good, { id: 'missing', panel_number: 2, image_asset_id: null, generation_status: initial, scene_description: 'باغ میں سرگوشی' }] as any)
+    .mockResolvedValue([good, { id: 'missing', panel_number: 2, image_asset_id: 'new-artwork', generation_status: 'completed', scene_description: 'باغ میں سرگوشی' }] as any);
+  vi.mocked(contentApi.listText).mockResolvedValue([{ element_type: 'narration', content: 'یہ آواز کیسی ہے؟' }] as any);
+  vi.mocked(generationApi.assetUrl).mockImplementation(async id => `/${id}.png`);
+  vi.mocked(generationApi.regenerate).mockResolvedValue({ job_id: 'recovery', comic_id: 'comic' });
+  vi.mocked(generationApi.status).mockResolvedValue({ status: 'completed' } as any);
+  const result = await comicService.regeneratePanel('comic', 1, 2);
+  expect(generationApi.regenerate).toHaveBeenCalledExactlyOnceWith('missing', undefined);
+  expect(result.project.generationStatus).toBe('completed'); expect(result.project.readingDirection).toBe('rtl');
+  expect(result.panel.captions[0].text).toBe('یہ آواز کیسی ہے؟');
+  expect(result.panel.sceneDescription).toBe('باغ میں سرگوشی');
+  expect(result.project.pages[0].panels[0].imageUrl).toBe('/existing.png');
+  expect(result.panel.imageUrl).toBe('/new-artwork.png'); expect(result.creditsCharged).toBe(2);
+  expect(contentApi.listText).toHaveBeenCalled(); expect(generationApi.start).not.toHaveBeenCalled();
+});
+
+it('rejects simultaneous recovery submissions before any duplicate POST', async () => {
+  let release!: (p: any) => void;
+  const read = vi.spyOn(comicService, 'getProjectById').mockImplementationOnce(() => new Promise(resolve => { release = resolve; }));
+  try {
+    const first = comicService.regeneratePanel('comic', 1, 1);
+    await expect(comicService.regeneratePanel('comic', 1, 1)).rejects.toThrow('already in progress');
+    vi.mocked(generationApi.regenerate).mockResolvedValue({ job_id: 'recovery', comic_id: 'comic' });
+    vi.mocked(generationApi.status).mockResolvedValue({ status: 'completed' } as any);
+    release({ pages: [{ pageNumber: 1, panels: [{ id: 'panel', panelNumber: 1, imageUrl: '', generationStatus: 'pending' }] }] });
+    await first;
+    expect(generationApi.regenerate).toHaveBeenCalledOnce();
+  } finally { read.mockRestore(); }
+});
+
+it('reloads an already recovered panel on a stale recovery click without another paid POST', async () => {
+  const result = await comicService.regeneratePanel('comic', 1, 1, undefined, true);
+  expect(result.panel.imageUrl).toBe('/mock-artwork.png'); expect(result.creditsCharged).toBe(0);
+  expect(generationApi.regenerate).not.toHaveBeenCalled(); expect(generationApi.start).not.toHaveBeenCalled();
+});
+
+it('shows inactive pending panels honestly after failure and browser-style refresh', async () => {
+  vi.mocked(comicApi.get).mockResolvedValue({ id: 'comic', generationStatus: 'failed', readingDirection: 'rtl' } as any);
+  vi.mocked(contentApi.listPanels).mockResolvedValue([
+    { id: 'saved', panel_number: 1, image_asset_id: 'asset', generation_status: 'completed' },
+    { id: 'attempted', panel_number: 2, image_asset_id: null, generation_status: 'failed' },
+    { id: 'unattempted', panel_number: 3, image_asset_id: null, generation_status: 'pending' },
+  ] as any);
+  for (let refresh = 0; refresh < 2; refresh++) {
+    const project = await comicService.getProjectById('comic');
+    expect(project?.generationStatus).toBe('failed');
+    expect(project?.pages[0].panels.map(p => p.generationStatus)).toEqual(['completed', 'failed', 'pending']);
+  }
+  expect(generationApi.regenerate).not.toHaveBeenCalled(); expect(generationApi.start).not.toHaveBeenCalled();
+});
+
+it('allows the progress recovery action for unattempted artwork without replaying the full comic', async () => {
+  vi.mocked(comicApi.get).mockResolvedValue({ id: 'comic', generationStatus: 'failed' } as any);
+  vi.mocked(contentApi.listPanels).mockResolvedValue([{ id: 'panel', panel_number: 1, generation_status: 'pending', image_asset_id: null }] as any);
+  vi.mocked(generationApi.status).mockResolvedValueOnce({ projectId: 'comic', status: 'failed' } as any)
+    .mockResolvedValueOnce({ jobId: 'recovery', status: 'queued' } as any);
+  vi.mocked(generationApi.regenerate).mockResolvedValue({ job_id: 'recovery', comic_id: 'comic' });
+  expect((await comicService.retryFailedPanel('failed-job', 1, 1)).jobId).toBe('recovery');
+  expect(generationApi.regenerate).toHaveBeenCalledExactlyOnceWith('panel');
+  expect(generationApi.start).not.toHaveBeenCalled();
 });

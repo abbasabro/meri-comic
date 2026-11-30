@@ -15,6 +15,7 @@ from app.services.ai_provider import OpenAIProvider
 
 @pytest.fixture
 def ledger(monkeypatch, tmp_path):
+    monkeypatch.setattr(settings, 'AI_DEVELOPMENT_BUDGET_USD', 5)
     monkeypatch.setattr(ai_budget, 'LEDGER', tmp_path / 'usage.sqlite3')
     monkeypatch.setattr(ai_budget, 'EVALUATION_LEDGER', tmp_path / 'evaluation.jsonl')
     monkeypatch.setattr(settings, 'OPENAI_API_KEY', 'synthetic-key')
@@ -100,9 +101,9 @@ os._exit(0)
         ai_budget.reserve(.01, 'after_restart', 'model')
 
 
-def test_budget_never_exceeds_thirty(ledger):
-    request = ai_budget.reserve(29.99, 'test', 'model')
-    ai_budget.reconcile(request, 29.99, 'responded', None, {})
+def test_budget_never_exceeds_current_five_dollar_allocation(ledger):
+    request = ai_budget.reserve(4.99, 'test', 'model')
+    ai_budget.reconcile(request, 4.99, 'responded', None, {})
     with pytest.raises(AppError, match='insufficient'):
         ai_budget.reserve(.02, 'next', 'model')
 

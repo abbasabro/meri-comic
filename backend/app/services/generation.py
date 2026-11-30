@@ -1,6 +1,5 @@
 """Persisted jobs, private assets, sequential background generation and interruption recovery."""
 from datetime import datetime, timezone
-from contextvars import ContextVar
 import json
 import logging
 import re
@@ -16,21 +15,20 @@ from app.schemas.comics import ComicCreate
 from app.services.ai_provider import ensure_enabled, provider, validate_png
 from app.services.storage import storage_service
 from app.services.ai_readiness import ensure_database_ready
+from app.services.database_diagnostics import CONTEXT, classify
 
 BOOT = datetime.now(timezone.utc)
 INSTANCE = str(uuid4())
 WORKER_LOCK = Lock()
 RUNNING: set[str] = set()
 logger = logging.getLogger(__name__)
-RPC_CONTEXT = ContextVar('ai_rpc_context', default=None)
+RPC_CONTEXT = CONTEXT
 
 
 def database_diagnostic(name, params, exc):
     """Allowlisted identifiers/categories only; never log DB bodies or parameters."""
-    code = str(getattr(exc, 'code', '') or '')
-    code = code if re.fullmatch(r'[A-Z0-9]{5,12}', code) else 'unknown'
+    code, http_status, category, _ = classify(exc)
     missing = code in {'PGRST202', '42883'}
-    category = 'missing_function_or_signature' if missing else 'constraint_rejected' if code.startswith('23') else 'database_operation_failed'
     def identifier(key):
         try:
             return str(UUID(str(params.get(key) or (RPC_CONTEXT.get() or {}).get(key))))
@@ -42,8 +40,8 @@ def database_diagnostic(name, params, exc):
     if stage == 'unknown':
         stage = (RPC_CONTEXT.get() or {}).get('stage', 'unknown')
     match = re.search(r'constraint "((?:generation_jobs|comics|comic_panels)_[a-z0-9_]{1,80})"', str(exc))
-    logger.error('AI database operation failed operation=%s job_id=%s target_panel_id=%s code=%s stage=%s details=%s constraint=%s',
-                 name, identifier('p_job'), identifier('p_panel'), code, stage, category, match.group(1) if match else 'unavailable')
+    logger.error('AI database operation failed operation=%s job_id=%s target_panel_id=%s code=%s http_status=%s stage=%s details=%s constraint=%s',
+                 name, identifier('p_job'), identifier('p_panel'), code, http_status, stage, category, match.group(1) if match else 'unavailable')
     return missing
 
 
@@ -124,7 +122,10 @@ def store_image(user, comic_id, data, asset_type):
 
 
 def reference_for(user, comic_id, character):
-    for link in rows("character_reference_images", character_id=character["id"]):
+    # Most recent owner upload supersedes older references, without deleting history.
+    links = sorted(rows("character_reference_images", character_id=character["id"]),
+                   key=lambda link: (link.get('created_at') or '', str(link.get('id', ''))), reverse=True)
+    for link in links:
         asset = storage_service._get_authorized_asset(user.id, UUID(link["asset_id"]))
         if str(asset.get("comic_id")) != str(comic_id):
             raise AppError("invalid_character_reference", "Character reference belongs to a different comic.", 422)
@@ -159,7 +160,7 @@ def prepare_references(user, comic, characters, job):
     return references
 
 
-def render_panel(user, comic, panel, characters, references, scene=None, *, job):
+def render_panel(user, comic, panel, characters, references, scene=None, *, job, narrative=None):
     names = {c["id"]: c for c in characters}
     links = rows("panel_characters", panel_id=panel["id"])
     if any(link["character_id"] not in names for link in links):
@@ -167,13 +168,15 @@ def render_panel(user, comic, panel, characters, references, scene=None, *, job)
     participants = [names[link["character_id"]] for link in links if link["character_id"] in names]
     selected = [references[c["id"]] for c in participants if c["id"] in references]
     context = {"scene": scene or panel.get("scene_description"), "composition": (panel.get("layout_config") or {}).get("composition"),
-               "art_style": comic["art_style"], "genre": comic["genre"], "characters": [visual_profile(c) for c in participants]}
+               "art_style": comic["art_style"], "genre": comic["genre"], "characters": [visual_profile(c) for c in participants],
+               "narrative_continuity": narrative}
     params = {"p_job": job["id"], "p_user": str(user.id), "p_worker": INSTANCE, "p_panel": panel["id"]}
     rpc("save_ai_panel", {**params, "p_state": "processing"})
     try:
         ensure_database_ready()
         data, _ = provider.image(
             "Draw one comic panel. Match each character to the corresponding ordered reference image and preserve face, hair, clothing and distinctive features. "
+            "Use the surrounding storyboard only for continuity of location, objects, clothing, actions and emotion; draw ONLY the current scene. "
             "Keep style and visual continuity. Artwork only: NO text, letters, dialogue, captions or speech bubbles. Scene data: " + json.dumps(context, ensure_ascii=False),
             selected, purpose=f"panel:{comic['id']}:{panel['id']}")
         asset = store_image(user, comic["id"], data, "panel_artwork")
@@ -229,8 +232,12 @@ def run_job(job_id: str, user: AuthenticatedUser):
                 progress(job_id, "storyboarding", 5, user)
                 prompt = (
                     "Plan a coherent multi-page comic using precisely the requested pages and independent panel counts. "
+                    "Plan the entire narrative before artwork: establish locations, objects and clothing, carry actions and emotions across page boundaries, "
+                    "use logical transitions, and resolve the story with a coherent ending in the final panel. Include recurring environment/object details in scene descriptions. "
                     "Preserve provided character names and profiles; if none are provided, extract up to six from the story. "
                     "Do not introduce additional named characters when profiles exist. Text must use dialogue_language, independent of input_language. "
+                    "Apply that language to ALL dialogue and narration: english is English; roman_urdu is readable Latin-script Urdu; "
+                    "urdu_script is natural Urdu script, never Roman Urdu. Avoid unnecessary English mixing. Keep overlays concise enough to fit the panel. "
                     "Composition is panel-level camera/lighting/staging. style_config.subtype describes speech presentation only, null for captions. "
                     "Use contiguous 1-based page/panel/text ordering. Every text character must participate in its panel. "
                     "Position speech bubbles in readable percentage coordinates and honor reading_direction. No dialogue in artwork. "
@@ -243,17 +250,26 @@ def run_job(job_id: str, user: AuthenticatedUser):
                 rpc("save_ai_storyboard", {"p_job": job_id, "p_user": str(user.id), "p_plan": plan.model_dump(mode="json"), "p_worker": INSTANCE})
                 charge = 2
                 characters = rows("characters", comic_id=comic["id"])
-            progress(job_id, "character_preparation", 15, user)
-            references = prepare_references(user, comic, characters, job)
-            targets = panels(comic["id"])
+            all_panels = panels(comic["id"])
+            targets = all_panels
             if job["target_panel_id"]:
                 targets = [p for p in targets if p["id"] == job["target_panel_id"]]
                 if len(targets) != 1:
                     raise AppError('panel_not_found', 'The regeneration target is unavailable.', 404)
+            relevant_ids = {link['character_id'] for panel in targets for link in rows('panel_characters', panel_id=panel['id'])}
+            progress(job_id, "character_preparation", 15, user)
+            references = prepare_references(user, comic, [c for c in characters if c['id'] in relevant_ids], job)
+            # Reuse the persisted whole-story plan for both initial generation and regeneration.
+            # No per-panel text-model calls or extra image requests.
+            narrative = [{"page": p.get('page_number'), "panel": p.get('panel_number'),
+                          "scene": p.get('scene_description'), "composition": (p.get('layout_config') or {}).get('composition')}
+                         for p in all_panels]
             for index, panel in enumerate(targets):
+                RPC_CONTEXT.set({**RPC_CONTEXT.get(), 'p_panel': panel['id']})
                 progress(job_id, "image_generation", 20 + int(70 * index / max(1, len(targets))), user)
                 scene = (job.get("provider_metadata") or {}).get("scene_override") if job["target_panel_id"] else None
-                render_panel(user, comic, panel, characters, references, scene, job=job)
+                render_panel(user, comic, panel, characters, references, scene, job=job,
+                             narrative={"current_page": panel.get('page_number'), "current_panel": panel.get('panel_number'), "storyboard": narrative})
                 charge += 2
                 if job['job_type'] == 'panel_regeneration':
                     # Atomic attachment already finalized this job. No full-page
@@ -261,6 +277,7 @@ def run_job(job_id: str, user: AuthenticatedUser):
                     return
                 progress(job_id, "image_generation", 20 + int(70 * (index + 1) / max(1, len(targets))), user)
             progress(job_id, "page_assembly", 95, user)
+            progress(job_id, "saving", 98, user)
             finish(job, user, True, charge)
         except Exception as exc:
             safe = exc.message if isinstance(exc, AppError) else "Generation could not finish. Completed artwork is preserved. Open the comic to retry failed panels; check backend configuration and usage accounting."
@@ -303,6 +320,7 @@ def status(job_id, user):
         job = job_owned(job_id, user)
         all_panels = panels(job["comic_id"])
     return {"id": job["id"], "comic_id": job["comic_id"], "status": job["status"], "stage": job["stage"],
+            "job_type": job['job_type'], "target_panel_id": job.get('target_panel_id'),
             "progress": job.get("progress") or 0, "error_message": job.get("error_message"),
             "started_at": job.get("started_at") or job["created_at"], "completed_at": job.get("completed_at"),
             "total_panels": len(all_panels), "completed_panels": sum(p["generation_status"] == "completed" for p in all_panels),
