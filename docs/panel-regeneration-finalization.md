@@ -1,8 +1,11 @@
 # Phase 4.2.4 - panel regeneration finalization
 
+> Historical maintenance explanation. Existing deployment is configured; supervisor execution
+> follows the [root README](../README.md) and requires no migrations or incident repair.
+
 ## Findings and limits
 
-The owner confirms Test A passed (real generation, preview/full-screen, credits and persisted text/positions). Regeneration job `690224bb-83e1-4829-997e-293322675858` produced and attached valid Panel 2 artwork, settled two application credits and displayed correctly after browser refresh. No image recovery is necessary.
+The owner confirms Test A passed (real generation, preview/full-screen, credits and persisted text/positions). The reviewed regeneration job produced and attached valid Panel 2 artwork, settled two application credits and displayed correctly after browser refresh. No image recovery is necessary.
 
 The repository's old post-attachment sequence was image_generation/90 -> advance_ai_job(page_assembly,95) -> finish_ai_job(success=true). The reported failed/90 row with the generic database-operation error is consistent with rejection at the assembly progress RPC before its 95% write committed. The exact SQL statement/constraint/error code cannot be established: the old code discarded the database diagnostics, and live RPC definitions/constraints were not inspected. Do not claim a specific constraint name or that storage/image generation failed. Safe operation/code/stage/job/panel logging now captures future failures without raw error bodies, prompts, secrets or URLs. Missing-function codes receive migration guidance; unrelated DB failures do not.
 
@@ -35,29 +38,32 @@ select conrelid::regclass as relation, conname, pg_get_constraintdef(oid)
 from pg_constraint where conrelid in ('public.generation_jobs'::regclass,'public.comics'::regclass);
 ```
 
-## Existing job: separate zero-charge reconciliation
+## Historical reconciliation design (not deployment)
 
-1. Keep workers stopped and no new generation jobs active for this comic.
-2. Review [the one-job reconciliation script](../backend/migrations/reconcile_690224bb_panel_regeneration.sql) separately. It is NOT a routine installation migration. Its guards check exact owner/comic/page/panel/job/asset IDs, target completion and association, generated_assets/original metadata, original asset/object existence, replacement PNG/object metadata and owner-scoped path, all configured comic pages/panels/assets, parent completion, no conflicting active jobs, and the three existing idempotent transactions (-2,+2,-2).
-3. In SQL Editor, execute the whole separate script only after review. Any guard failure aborts/rolls back: do not remove assertions to force success. In particular, Storage metadata size/MIME and parent comic completion were not supplied as independently queried rows here. If metadata is missing or differs, obtain the exact `storage.objects` metadata plus account/job/asset/comic evidence read-only and review the discrepancy before proceeding. No signed URL is needed. NULL Storage object owner is allowed for service-role uploads only because owned media_assets and the exact owner-scoped object path also match.
-4. The script modifies only this generation_jobs row: completed/completed/100, clears error, retains the original settlement completed_at and actual_credits=2, and appends `provider_metadata.phase_4_2_4_reconciliation` with the original status/stage/progress/error/timestamp/credits. Repetition is a no-op if the verified state still matches. It never calls settlement RPCs, changes balances/transactions, attaches images or inserts assets. **Additional charge: zero.**
-5. Execute the verification SELECT provided at the end of the script. Existing account balance should be 92 only if there were no other transactions; do not force that number.
+The original exact-job repair is preserved privately, outside reusable migrations. A
+[comment-only synthetic example](../backend/maintenance-examples/job-reconciliation.sql.example)
+retains the technical invariants: exact ownership/association, completed page shape, original
+asset/object, PNG metadata, absence of conflicting jobs and verified exactly-once settlement.
+It illustrates a status/audit-only correction, with no extra provider request, balance mutation,
+asset replacement or settlement replay. Every line is commented; do not execute or uncomment it.
+Original account-specific balances are not public acceptance targets. Historical test evidence
+remains in earlier commits by owner authorization; forward sanitization does not remove history.
 
 ## Restart and manual acceptance
 
 ```powershell
-cd D:\FYP\Meri_Comic\backend
+cd C:\Projects\Meri_Comic\backend
 .\venv\Scripts\python.exe -m uvicorn app.main:app --host 127.0.0.1 --port 8000 --workers 1
 ```
 
 In a separate terminal:
 
 ```powershell
-cd D:\FYP\Meri_Comic\frontend
+cd C:\Projects\Meri_Comic\frontend
 npm.cmd run dev
 ```
 
-Open My Comics -> The Riddle in the Dark. Confirm saved Panel 2 replacement, unchanged Panel 1, dialogue/narration/positions and backend credit balance. This existing-comic check requires no generation. The existing failed job must remain honestly reported until the guarded reconciliation is performed.
+Open an owner-authorized test comic from My Comics. Confirm saved Panel 2 replacement, unchanged Panel 1, dialogue/narration/positions and backend credit balance. This existing-comic check requires no generation. The existing failed job must remain honestly reported until the guarded reconciliation is performed.
 
 Only when the owner deliberately authorizes a FUTURE paid UI regeneration, verify immediate canvas/thumbnail replacement, completed/100% job, unchanged other panel/text, loading cleanup and a single two-credit settlement. Do not regenerate the current image simply to repair the old job. If a diagnostic appears, use Reload saved panel; do not repeatedly click Regenerate.
 

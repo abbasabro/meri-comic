@@ -1,6 +1,6 @@
 # Phase 4.3.4: readiness diagnostics and missing-panel recovery
 
-Implementation and offline validation complete. **Test G remains partially passed**, pending owner UI recovery and read-only database/credit verification. No new migration is required. Do not run historical recovery/reconciliation SQL or modify old jobs/transactions.
+Implementation and offline validation complete. The owner later accepted Phase 4 after successful missing-panel recovery; the earlier partial-test state is historical. No new migration is required. Do not run historical recovery/reconciliation SQL or modify old jobs/transactions.
 
 ## Diagnosis
 
@@ -45,53 +45,18 @@ Ref guards and a shared per-comic service lock prevent duplicate concurrent brow
 
 On success the editor reloads the whole persisted project with signed artwork URLs, reflecting final completion immediately. During generation, content mutation and publication controls are disabled. Publication also checks exact expected artwork in the client; the existing authoritative backend guard remains. Page navigator shows incomplete pages. My Comics already uses persisted parent status and reloads when leaving the editor; no dashboard redesign was needed. A defensive display normalization hides stale processing after terminal parent state without rewriting database history.
 
-## Exact owner verification
+## Owner acceptance and safe verification
 
-1. Deploy the changed backend/frontend and restart **one backend worker**. Effective local `AI_DEVELOPMENT_BUDGET_USD=5.0` was verified here using configuration only; keep deployment and any process override at 5. Retain all ledgers. Review current provider billing separately; November evidence is not current December headroom. No migration is part of this fix.
-2. From the backend directory, optionally run the existing non-billable readiness CLI: `.\venv\Scripts\python.exe -m app.services.ai_readiness`. Expect `AI database contracts ready; no provider request or credit reservation performed.` This CLI was **not** run against production by the assistant. If blocked, inspect the sanitized category/code and use the [existing read-only contract runbook](phase-4.2.5-deployment-and-recovery.md). Apply existing migrations only after independent confirmation of absence; drain workers for any schema change.
-3. Sign into the actual application as the comic owner. Open **سرگوشیوں کا باغ**, comic `d443e111-bcf5-4b82-b2bd-c86dde0d70e4`, from My Comics. Refresh once. Confirm failed/private parent; Page 1 has two completed panels, Page 2 has three panels with Panels 1/2 completed and Panel 3 **not generated**. Publication must remain disabled. Current owner-reported application balance is **68**, absent other activity.
-4. Before generation, capture the read-only panel/artwork/text associations and old job/credit records below. Select Page 2, Panel 3, panel `78d81355-cba1-49a6-850f-db143262b981`. Inspect the preserved Urdu scene, dialogue/narration and RTL direction. Click **Generate Missing Panel (2 Cr)**, leave director notes blank to preserve the saved scene, and explicitly click **Confirm (-2cr)** once. This is the owner's deliberate paid validation. Do not regenerate the whole comic or any of the four completed panels.
-5. While running, verify the control is disabled and no overlapping request starts. Wait for normal completion; record the **new** job ID. Verify only the selected panel gains artwork; all four prior associations and text remain unchanged. The editor's comic badge and Page 2 badge should become completed. Publish becomes eligible, but do not publish as part of this test. Refresh/reopen and return to My Comics: artwork/status must persist and RTL/text must remain intact.
-6. Compare the read-only results below. Expect new panel-regeneration job completed/completed/100, estimated/actual credits 2/2, null error, generated-assets association and atomic finalization metadata; five completed panels with owned artwork, parent completed/private, and no active jobs. Expected balance is **66 only if no intervening transactions**. The new job should have reservation -2, release +2 and usage -2 (net -2). Old jobs `b062b43c-abce-4eb5-8a5e-8941187df260` and `dc5b80c9-ca07-4480-865b-5c440bdaa374` must retain their original states/actual credits 8 and 2 and their existing transactions unchanged.
-7. If readiness or provider/settlement fails, keep the comic private/incomplete and preserve the new failed job/artwork/accounting. Capture sanitized backend diagnostics and read-only evidence. Do not adjust credits/jobs, delete Storage objects, rerun historical SQL or automatically repeat a paid request. Test G is passed only after the owner confirms UI, database and settlement evidence above.
+The earlier interrupted Urdu test comic was completed through successful individual-panel recovery.
+Phase 4 is accepted for the current FYP scope. Exact comic/panel/job/asset identifiers, private title,
+account balance and query results are retained privately; original authorized test evidence remains
+in earlier Git commits. Do not repeat its historical recovery or rewrite failed-job history.
 
-All SQL below is **read-only**, for the owner to run in their database tooling before/after the UI action. It was not executed here.
-
-```sql
-select id, title, status, visibility, reading_direction, dialogue_language,
-       page_count, panels_per_page
-from public.comics where id='d443e111-bcf5-4b82-b2bd-c86dde0d70e4';
-
-select pg.page_number, cp.id, cp.panel_number, cp.generation_status, cp.image_asset_id,
-       a.owner_id, a.comic_id as asset_comic_id, a.asset_type
-from public.comic_pages pg join public.comic_panels cp on cp.page_id=pg.id
-left join public.media_assets a on a.id=cp.image_asset_id
-where pg.comic_id='d443e111-bcf5-4b82-b2bd-c86dde0d70e4'
-order by pg.page_number, cp.panel_number;
-
-select cp.id as panel_id, cp.scene_description, cp.layout_config,
-       tx.id as text_id, tx.element_type, tx.content, tx.reading_order,
-       tx.position_config, tx.style_config
-from public.comic_pages pg join public.comic_panels cp on cp.page_id=pg.id
-left join public.panel_text_elements tx on tx.panel_id=cp.id
-where pg.comic_id='d443e111-bcf5-4b82-b2bd-c86dde0d70e4'
-order by pg.page_number, cp.panel_number, tx.reading_order;
-
-select id, job_type, target_panel_id, status, stage, progress, estimated_credits,
-       actual_credits, error_message, completed_at,
-       provider_metadata->'generated_assets' as generated_assets,
-       provider_metadata->'atomic_regeneration_finalization' as atomic_finalization
-from public.generation_jobs
-where comic_id='d443e111-bcf5-4b82-b2bd-c86dde0d70e4' order by created_at;
-
-select t.id, t.generation_job_id, t.transaction_type, t.amount, t.idempotency_key
-from public.credit_transactions t join public.generation_jobs j on j.id=t.generation_job_id
-where j.comic_id='d443e111-bcf5-4b82-b2bd-c86dde0d70e4'
-order by t.created_at, t.id;
-
-select a.balance from public.credit_accounts a join public.comics c on c.owner_id=a.user_id
-where c.id='d443e111-bcf5-4b82-b2bd-c86dde0d70e4';
-```
+For future separately authorized acceptance, use a disposable owner-controlled fixture. Verify
+readiness before deliberate generation; record target artwork, preserved unrelated panels/text,
+terminal atomic job completion and exactly-once settlement. Do not treat a completed single-panel
+job as proof of complete parent artwork. No paid test is initiated by these instructions.
+Supervisor setup uses the existing Supabase project and does not require SQL or migration execution.
 
 ## Files in this phase
 

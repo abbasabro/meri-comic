@@ -3,6 +3,11 @@ __pycache__/
 .env
 *.pyc
 runtime/
-migrations/
-evaluation/
+# Keep required migration and offline evaluation source visible to Git.
+# Results and production accounting remain private/local.
+evaluation/results/*
+!evaluation/results/.gitignore
+# Incident-specific originals belong in ignored local evidence, never deployment.
+migrations/recover_*.sql
+migrations/reconcile_*.sql
 

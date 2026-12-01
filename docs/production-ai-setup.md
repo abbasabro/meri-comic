@@ -1,6 +1,14 @@
 # Phase 4.1 — run the actual AI comic workflow
 
-> **Current Phase 4.2.5 deployment override:** Test D confirmed the deployed database lacks `complete_ai_panel_regeneration`. Follow [Phase 4.2.5 deployment, read-only verification and recovery](phase-4.2.5-deployment-and-recovery.md) before any further paid job. Reuse the existing Phase 4.2.4 finalization migration, then install the new readiness migration; do not rerun Phase 4.1. The updated backend fails closed before credit reservation and provider dispatch unless catalog contracts, service-role permissions and PostgREST visibility verify. The separate exact-job artwork recovery requires owner provenance confirmation and manual execution; it retains balance 92 and preserves the historical failed job. No live steps were performed by the assistant.
+> **Phase 4.4 supervisor handover:** this document preserves historical implementation
+> and deployment instructions. The existing Supabase schema/RPCs/authentication/Storage
+> are already deployed and Phase 4 is accepted. Follow the [root README](../README.md)
+> for current execution. Do not execute the historical migrations or exact-job recovery
+> commands below during supervisor evaluation. Historical budget/configuration snapshots
+> are not current balances. Phase 5.1 remains pending.
+
+> **Historical context:** finalization/readiness integration and owner acceptance are complete.
+> The sections below preserve technical setup history, not current supervisor migration steps.
 
 Implementation is connected; live OpenAI requests and live Supabase migration validation have **not** been performed by the assistant. No paid evaluation sequence is required. Account access, billing, image organization verification, migration application and manual UI validation remain owner actions.
 
@@ -96,26 +104,26 @@ Phase 4.1.1 local checks: the backend Supabase variables and production API key 
 No additional dependency installation is required in the current checkout: required packages import and `pip check` passes. PNG integrity validation uses Python standard-library `struct`/`zlib`; **Pillow is not required**. Frontend dependencies are already present. Only on a different machine with missing environments, use the existing requirements/lockfile (do not overwrite an existing environment file):
 
 ```powershell
-cd D:\FYP\Meri_Comic\backend
+cd C:\Projects\Meri_Comic\backend
 python -m venv venv
 .\venv\Scripts\python.exe -m pip install -r requirements.txt
 # Optional, only for running tests:
 .\venv\Scripts\python.exe -m pip install -r requirements-dev.txt
-cd D:\FYP\Meri_Comic\frontend
+cd C:\Projects\Meri_Comic\frontend
 npm.cmd ci
 ```
 
 From the repository directory, backend terminal:
 
 ```powershell
-cd D:\FYP\Meri_Comic\backend
+cd C:\Projects\Meri_Comic\backend
 .\venv\Scripts\python.exe -m uvicorn app.main:app --host 127.0.0.1 --port 8000 --workers 1
 ```
 
 Frontend terminal:
 
 ```powershell
-cd D:\FYP\Meri_Comic\frontend
+cd C:\Projects\Meri_Comic\frontend
 npm.cmd run dev
 ```
 
@@ -137,7 +145,7 @@ If storyboard generation fails before any artwork exists, reopening the draft pe
 
 ## 5. Development dollar accounting and failures
 
-- Current cumulative development authorization: **USD 5** ($5 demonstrations and $20 future usage are reserved), including prior evaluation commitments. Not a provider-enforced cap and not a target to spend. Phase 4.3.1 inspected an effective local value of 30: the owner must lower the real environment value to 5 and restart; the assistant changed defaults/examples only. Owner November 24–30 analytics reported $0.20, 13,878 tokens and $5 November limit ($4.80 reported development remainder); this is separate from local usage accounting and current-month provider settings. No autonomous paid calls.
+- Current cumulative development allocation is **USD 5**, with $5 demonstration and $20 future reserves. This is not a provider-enforced cap. Preserve authoritative prior usage and unknown reservations; defaults do not override privately supplied configuration. Account-specific historical dashboard evidence is retained privately.
 - Production ledger: ignored local `backend/runtime/ai-usage.sqlite3`; evaluation ledger: existing ignored `backend/evaluation/results/cost-ledger.jsonl`. Preserve both across restarts. Do not erase accounting to restore headroom.
 - Each dispatch reserves an estimate atomically. A request with insufficient remaining headroom is rejected before network dispatch. Returned usage is reconciled, including on failed responses when present. Missing/invalid billing fields are unknown, never free; an unknown/reserved call blocks subsequent dispatch.
 - Standard rates retained from the [provider specification](ai-provider-integration-spec.md): text $0.10/M input, $0.01/M cached input and $0.50/M output; image-model text input $5/M, image input $8/M and output $30/M. Only the selected models/settings have approved costing.
@@ -202,24 +210,20 @@ Known scope limits: no durable external queue, safe cancellation of paid request
 
 ## Phase 4.2.2: authentication failures and local ledger recovery
 
-The owner reports the migration successfully applied; do not apply it again solely because earlier sections describe the original setup. Live generation has not yet been demonstrated.
+The existing migration is deployed and Phase 4 owner acceptance is complete. Do not apply it again because earlier sections describe historical setup.
 
 Production accounting is global across application users. A request holds an OS file lock during dispatch; another process/thread receives `ai_request_active`. A crash releases that lock automatically, but the durable reservation remains unknown billing, never free. `ai_usage_unresolved` means a previous reservation needs review, not that someone is still generating. `ai_budget_exceeded` means insufficient remaining development dollars. `ai_provider_authentication` means backend OpenAI authentication failed; it is unrelated to the user's Supabase login.
 
 A received HTTP 401 from the fixed OpenAI API endpoint is recorded as authentication rejected, cost zero, with its request ID and HTTP status. It releases the reservation without retry. Other HTTP errors, timeouts, interrupted dispatches and successful responses without valid billable usage remain conservative; no blanket zero-cost HTTP-error rule exists. See [official error documentation](https://developers.openai.com/api/docs/guides/error-codes). This authentication classification is not a promise about every provider error's billing.
 
-On 2026-11-27 the sole legacy reservation was `ac99d23c-ae79-4d2b-86ec-06d67bbbd424`, provider ID `req_1ce046f63163484e92e5ec79785a805c`, created `2026-11-27T18:16:34.884871+00:00`, estimate $0.0033212, outcome unknown. The old format did not record HTTP status, so the reported 401 cannot be independently established from this row. It was NOT automatically zeroed. Its secure local backup is in ignored `backend/runtime/ai-usage.before-4.2.2-20261127T183227Z.sqlite3`; preserve it privately. Accounting events are append-only records in the same SQLite ledger, alongside the request summaries.
+The original billing incident identifiers, timestamps, request IDs and accounting amounts are
+retained privately. Historical test evidence remains in prior Git commits by owner authorization.
+Do not replay its recovery command. Unknown/reserved requests must remain committed until the
+owner verifies actual provider billing and deliberately resolves the exact reservation.
+The accounting tool backs up and audits manual resolution; never guess zero or erase the ledger.
+For current private accounting transfer, follow the root README. No resolution is part of setup.
 
-Stop the backend with Ctrl+C. Confirm this exact request was the rejected authentication request and incurred no generation charge, using your local request log/provider account or support as necessary. ONLY after confirming zero cost, run:
-
-```powershell
-cd D:\FYP\Meri_Comic\backend
-.\venv\Scripts\python.exe -m app.services.ai_budget --resolve-request ac99d23c-ae79-4d2b-86ec-06d67bbbd424 --confirmed-cost-usd 0 --confirm-billing-reviewed
-```
-
-If its billed amount is different, supply that verified amount instead; if still unknown, do not resolve it. The command refuses an active dispatch, creates a consistent local backup, preserves the old summary in an appended reconciliation event, and makes repeated identical resolution harmless. Do not delete the ledger or increase the $5 development allocation without owner authorization.
-
-The inspected process environment contains an OPENAI_API_KEY different from the backend environment-file key. Pydantic process variables override the file. To deliberately use the key already configured privately in backend/.env, clear only the current shell's override (this neither prints nor edits any key) before restarting. An already-running server must be stopped first. If an IDE launches the server, also fix its inherited environment or start it from this shell.
+Process environment values can override the backend environment-file key. Pydantic process variables override the file. To deliberately use the key already configured privately in backend/.env, clear only the current shell's override (this neither prints nor edits any key) before restarting. An already-running server must be stopped first. If an IDE launches the server, also fix its inherited environment or start it from this shell.
 
 ```powershell
 Remove-Item Env:OPENAI_API_KEY -ErrorAction SilentlyContinue

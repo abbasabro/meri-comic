@@ -106,8 +106,9 @@ def test_incremental_sql_has_atomic_guards_idempotency_and_service_role_grants()
 
 
 def test_one_job_reconciliation_has_no_financial_or_asset_writes():
-    sql = (Path(__file__).parents[1] / 'migrations/reconcile_690224bb_panel_regeneration.sql').read_text().lower()
-    for invariant in ['690224bb-83e1-4829-997e-293322675858', 'phase_4_2_4_reconciliation', 'original_state', 'conflicting_active_job',
+    sql = (Path(__file__).parents[1] / 'maintenance-examples/job-reconciliation.sql.example').read_text().lower()
+    assert all(not line.strip() or line.startswith('--') for line in sql.splitlines())
+    for invariant in ['expected_job_id constant uuid', 'phase_4_2_4_reconciliation', 'original_state', 'conflicting_active_job',
                       'reconciliation_credit_mismatch', 'storage_object_or_metadata_unverified', 'parent_comic_not_complete', 'already reconciled']:
         assert invariant in sql
     assert sql.count('update public.') == 1 and 'update public.generation_jobs' in sql

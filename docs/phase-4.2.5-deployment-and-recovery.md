@@ -1,5 +1,9 @@
 # Phase 4.2.5: deployment and existing artwork recovery
 
+> **Historical maintenance record.** Phase 4 is now accepted and the existing Supabase
+> deployment is configured. Supervisor execution follows the [root README](../README.md).
+> Do not run the historical migrations or exact-job recovery SQL below for evaluation.
+
 ## Root cause and scope
 
 Test C passed. Test D's paid panel image succeeded and was uploaded, but `public.complete_ai_panel_regeneration` was absent (`pg_proc` returned zero rows). The correct local [Phase 4.2.4 migration](../backend/migrations/20261128_panel_regeneration_finalization.sql) was not deployed. The backend keyword arguments match it; there is no demonstrated signature defect. Dispatch before checking the deployed finalization contract was the implementation mistake. Reload correctly retrieved the previous persisted pointer; it could not attach an orphaned output.
@@ -13,7 +17,7 @@ Other deployed RPCs/signatures/grants have **not** been queried by the assistant
 3. Review and execute [20261128_ai_generation_readiness.sql](../backend/migrations/20261128_ai_generation_readiness.sql). It adds only a catalog-reading, service-role-only capability RPC. It returns no owner content and needs no owner parameter. Existing content-writing RPCs retain explicit owner/comic/job checks.
 4. Both migrations include `NOTIFY pgrst, 'reload schema'` before commit. If necessary, execute `NOTIFY pgrst, 'reload schema';` separately after commit. Wait for the asynchronous reload, then rerun verification; do not bypass readiness while the cache reloads.
 5. Deploy updated backend code and run the non-billable command below. If it fails, inspect the safe operation/reason log, actual SQL signatures/grants and API cache. Never try a paid generation to test deployment.
-6. Separately review the exact-job recovery procedure below. It is **not** part of migration installation. The earlier `reconcile_690224bb_panel_regeneration.sql` targets another historical job and is not this recovery.
+6. Separately review the exact-job recovery procedure below. It is **not** part of migration installation. The earlier the private original incident reconciliation script targets another historical job and is not this recovery.
 7. Restart exactly one backend worker and the frontend. Reopen existing content and perform read-only acceptance. Future paid acceptance requires a separate owner-initiated request; this phase authorizes none.
 
 ## Exact contracts and backend mapping
@@ -79,35 +83,24 @@ Checks have no success cache: before `start_ai_job` reserves credits, at worker 
 
 If deployment changes after reservation, worker failure uses existing guarded `finish_ai_job` to release unused credits. Terminal replay is idempotent. If the database/settlement RPC itself is unavailable, immediate settlement is impossible: preserve the job/reservation, restore database service and use persisted status/interruption recovery; do not regenerate or manually erase transactions. A preflight cannot prevent DDL changes racing after verification: drain workers for every migration. No readiness failure automatically retries a paid request.
 
-## Separate manual artwork recovery
+## Historical recovery design (documentation only)
 
-Review [recover_6da64c5b_existing_artwork.sql](../backend/migrations/recover_6da64c5b_existing_artwork.sql). **The assistant has not executed it.** With workers stopped, inspect the stored replacement PNG and relevant job/provider logs. The metadata has no generated_assets link; timestamps alone cannot establish provenance. The script therefore defaults to refusing execution. The owner must set `owner_confirmation` to the exact phrase shown, identify the accountable operator and supply a meaningful evidence note. If provenance remains uncertain, leave it unexecuted. Never paste secrets into audit notes.
+This incident is closed; its original account/content/job/asset identifiers, operator details and
+account-specific balances are retained privately. Earlier Git commits retain owner-authorized
+test evidence by explicit owner decision; history has not been rewritten. The public
+[comment-only recovery example](../backend/maintenance-examples/existing-artwork-recovery.sql.example)
+uses synthetic identifiers and is not executable SQL or a deployment migration.
 
-The transaction locks comic, job, target panel, asset/object and account; checks exact IDs, failed/20/zero-credit job, original pointer, no active or newer comic job, correct PNG dimensions/size/path/Storage object/owner, asset timestamps within the job, unattached replacement, preserved previous file, balance 92 and precisely the reservation -2/refund +2 rows. Missing Storage metadata or time-window evidence aborts; investigate read-only instead of weakening guards. All application writers must remain stopped. It changes only Panel 2's image pointer and adds `phase_4_2_5_manual_artwork_recovery` to the failed job's existing metadata. That existing metadata safely supplies the narrow audit destination; no new audit schema is required. It is an administrator-controlled audit record, not an immutable compliance log.
+The design locks comic, job, target panel, owned asset/object and account; checks failure/credit
+state, pointer ownership, absence of conflicting work, PNG dimensions/MIME/path/timestamp metadata,
+provenance, prior settlement and unchanged content. It preserves existing artwork, dialogue,
+transactions and historical failed state. Ambiguous provenance must never be repaired by guessing.
+A one-time administrator recovery is not a general free-regeneration or billing policy.
 
-Existing dialogue, narration, positions, scene and associations remain untouched. Panel 1 and other content remain untouched. Previous and replacement files remain. Historical failure/status/error/completed timestamp/actual credits and generated_assets remain unchanged (normal updated_at triggers may advance). A repeat raises `already_recovered_no_changes` before any write. No settlement function is invoked and no credit row/balance is changed. This is an explicit one-time development exception for an already-paid provider output, **not normal application billing policy**.
-
-Capture these read-only results before and after recovery:
-
-```sql
-select cp.*, pg.page_number from public.comic_panels cp
-join public.comic_pages pg on pg.id=cp.page_id
-where pg.comic_id='e2ee869d-44ad-4b7c-a1a3-18b0755cbd5c' order by pg.page_number,cp.panel_number;
-select t.* from public.panel_text_elements t join public.comic_panels cp on cp.id=t.panel_id
-join public.comic_pages pg on pg.id=cp.page_id
-where pg.comic_id='e2ee869d-44ad-4b7c-a1a3-18b0755cbd5c';
-select * from public.panel_characters where panel_id='bad9d0f5-5874-4531-aaaf-d1c138a224ab';
-select id,status,stage,progress,estimated_credits,actual_credits,error_message,completed_at,provider_metadata
-from public.generation_jobs where id='6da64c5b-4a04-4ad8-a6e2-de398c5b9adb';
-select transaction_type,amount,idempotency_key from public.credit_transactions
-where generation_job_id='6da64c5b-4a04-4ad8-a6e2-de398c5b9adb';
-select balance from public.credit_accounts where user_id='73c7e9d9-52ef-4e02-aeff-3adad80c3238';
-select a.id,a.owner_id,a.comic_id,a.storage_path,a.created_at,o.metadata from public.media_assets a
-left join storage.objects o on o.bucket_id=a.bucket_name and o.name=a.storage_path
-where a.id in ('20741348-b6a2-4bd3-b548-d039699e3c77','c61b1249-2526-4e83-958c-a7bfbe23baed');
-```
-
-Expected after recovery: Panel 2 completed with asset `c61b1249-2526-4e83-958c-a7bfbe23baed`; Panel 1 unchanged; failed job still failed/failed/20, estimated 2, actual 0, original error preserved, no generated_assets entry added; audit present. Exactly two original transactions (-2,+2), no usage, balance **92**. Previous artwork remains registered and in Storage.
+The separate [comment-only reconciliation example](../backend/maintenance-examples/job-reconciliation.sql.example)
+illustrates a status-only audit correction after verified attachment and settlement. Both examples
+are excluded from reusable migrations. Do not uncomment or execute them. Supervisor setup requires
+no SQL; current deployment and acceptance are described in the [root guide](../README.md).
 
 ## Normal finalization and frontend
 
@@ -115,26 +108,17 @@ The reused coordinator locks comic then job, validates owner/worker/target/asset
 
 Existing frontend behavior already hydrates the persisted panel/new signed URL before returning success or reporting failure. The editor replaces only the selected panel in shared project state, which also drives thumbnails; overlays come from persisted text. Reload Saved Panel uses content/signed-URL reads. The handler clears processing in `finally`; polling has a finite limit. Refresh hydrates current persisted data. These paths were inspected; no editor redesign was required.
 
-## Exact manual acceptance checklist
+## Historical acceptance boundaries
 
-- [ ] Workers drained; no paid call or live generation used for deployment verification.
-- [ ] Apply finalization migration, then readiness migration; both commit successfully.
-- [ ] Refresh API cache; SQL reports exactly seven expected signatures and safe grants/search paths.
-- [ ] Non-billable readiness command passes through the configured production API.
-- [ ] Before recovery, save read-only panel/text/association/job/credit/object evidence above.
-- [ ] Owner confirms exact output provenance, sets operator/evidence fields, and manually runs only the new recovery script.
-- [ ] Verify all expected post-recovery values above, unchanged overlays/Panel 1 and both retained files.
-- [ ] Optional repeat in SQL Editor rejects with `already_recovered_no_changes`; no transaction writes commit.
-- [ ] Restart one worker/frontend; Reload Saved Panel shows replacement; canvas and thumbnail agree.
-- [ ] Refresh/reopen from My Comics; replacement and text/positions persist; balance remains 92; no generation POST occurs during reload.
-- [ ] Historical failed job remains honestly failed, with the manual audit record.
-- [ ] Future separately authorized paid acceptance: successful regeneration gives completed/100, new canvas/thumbnail, unchanged overlays and exactly one net -2 settlement. This is **not performed or authorized by this phase**.
-- [ ] Stop at Phase 4.2.5; do not proceed to Phase 4.3.
+Normal acceptance verifies persisted target artwork, preserved unrelated text/assets, terminal job
+status and exactly-once application settlement. Original incident-specific checks are kept privately;
+do not repeat historical repair actions. Phase 4 is accepted for the current FYP scope. No migration
+or recovery SQL is needed for supervisor execution. See the root guide for authorized evaluation.
 
 ## Local verification and limits
 
 Results: **98 focused backend tests passed**, one existing Starlette/httpx warning; **64 frontend tests passed**; TypeScript (`npm.cmd run lint`) and production build passed. Existing Vite native-config and bundle-size warnings remain. Backend command: `python -m pytest -q tests/test_ai_readiness.py tests/test_panel_regeneration_finalization.py tests/test_production_ai.py tests/test_content.py tests/test_credits.py tests/test_comics.py tests/test_publishing.py`.
 
-Changed files: [ai_readiness.py](../backend/app/services/ai_readiness.py), [generation.py](../backend/app/services/generation.py), [readiness migration](../backend/migrations/20261128_ai_generation_readiness.sql), [manual recovery](../backend/migrations/recover_6da64c5b_existing_artwork.sql), [readiness tests](../backend/tests/test_ai_readiness.py), [finalization tests](../backend/tests/test_panel_regeneration_finalization.py), [production tests](../backend/tests/test_production_ai.py), [hydration tests](../frontend/src/services/comicHydration.test.ts), this runbook, [production setup](production-ai-setup.md), [phase memory](../memory/phases/4.2.5-rpc-readiness-artwork-recovery.md) and memory index/state/next steps/decisions/lessons/budget. The existing finalization migration was reviewed and reused without modification.
+Changed files: [ai_readiness.py](../backend/app/services/ai_readiness.py), [generation.py](../backend/app/services/generation.py), [readiness migration](../backend/migrations/20261128_ai_generation_readiness.sql), [non-executable recovery explanation](../backend/maintenance-examples/existing-artwork-recovery.sql.example), [readiness tests](../backend/tests/test_ai_readiness.py), [finalization tests](../backend/tests/test_panel_regeneration_finalization.py), [production tests](../backend/tests/test_production_ai.py), [hydration tests](../frontend/src/services/comicHydration.test.ts), this runbook, [production setup](production-ai-setup.md), private acceptance evidence. The existing finalization migration was reviewed and reused without modification.
 
 Mocked tests cover readiness contracts/API visibility/permission flags, pre-reservation rejection, worker settlement, terminal replay, atomic orchestration success/failure, safe logs and frontend success/failure hydration. Recovery guards and SQL settlement/idempotency are inspected statically. No PostgreSQL test environment was available; no SQL transaction, catalog/OpenAPI compatibility or concurrent live integration success is claimed. Manual deployment and read-only readiness execution remain necessary. Zero paid/provider calls, zero live Supabase requests/migrations/recovery updates, no model/pricing or $30 authorization changes.

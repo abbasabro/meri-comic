@@ -1,0 +1,37 @@
+name: meri-comic
+services:
+  backend:
+    build: ./backend
+    env_file:
+      - path: ./backend/.env
+        format: raw
+    ports:
+      - "127.0.0.1:8000:8000"
+    volumes:
+      - type: bind
+        source: ./backend/runtime
+        target: /app/runtime
+        bind:
+          create_host_path: false
+      - type: bind
+        source: ./backend/evaluation/results
+        target: /app/evaluation/results
+        read_only: true
+        bind:
+          create_host_path: false
+    restart: "no"
+    stop_grace_period: 60s
+  frontend:
+    build:
+      context: ./frontend
+      secrets:
+        - frontend_env
+    ports:
+      - "127.0.0.1:3000:80"
+    depends_on:
+      backend:
+        condition: service_healthy
+    restart: "no"
+secrets:
+  frontend_env:
+    file: ./frontend/.env

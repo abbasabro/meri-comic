@@ -98,10 +98,11 @@ def test_worker_revalidation_failure_releases_prior_reservation_without_provider
 
 
 def test_manual_recovery_has_fail_closed_guards_and_no_settlement():
-    sql = (Path(__file__).parents[1] / 'migrations/recover_6da64c5b_existing_artwork.sql').read_text()
+    sql = (Path(__file__).parents[1] / 'maintenance-examples/existing-artwork-recovery.sql.example').read_text()
+    assert all(not line.strip() or line.startswith('--') for line in sql.splitlines())
     for guard in ['owner_provenance_confirmation_required', 'already_recovered_no_changes', 'active_or_newer_conflicting_job',
                   'previous_panel_pointer_changed', 'replacement_storage_unverified', 'original_credit_settlement_mismatch',
-                  'expected_balance_92_mismatch', 'unrelated_panel_content_changed', 'historical_state']:
+                  'expected_recorded_balance_mismatch', 'unrelated_panel_content_changed', 'historical_state']:
         assert guard in sql
     assert sql.index('already_recovered_no_changes') < sql.index('update public.comic_panels')
     assert sql.count('update public.') == 2

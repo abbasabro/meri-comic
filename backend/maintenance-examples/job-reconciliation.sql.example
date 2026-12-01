@@ -1,0 +1,98 @@
+-- NON-EXECUTABLE DOCUMENTATION EXAMPLE. ALL LINES ARE SQL COMMENTS.
+-- Synthetic identifiers only. Not a migration; never run as deployment.
+-- Original incident evidence is retained privately, outside the distribution.
+-- -- ONE-JOB MANUAL RECONCILIATION ONLY. Review first; never execute automatically.
+-- -- Run as database administrator in Supabase SQL Editor, with backend workers stopped.
+-- -- Does not generate, attach, upload, delete, change balance or modify transactions.
+-- -- All checks are repeated inside the same transaction/locks. Any failed assertion rolls back.
+-- begin;
+-- do $$
+-- declare
+--   expected_job_id constant uuid := '00000000-0000-4000-8000-000000000004';
+--   expected_owner constant uuid := '00000000-0000-4000-8000-000000000006';
+--   expected_comic constant uuid := '00000000-0000-4000-8000-000000000010';
+--   expected_panel_id constant uuid := '00000000-0000-4000-8000-00000000000b';
+--   expected_asset_id constant uuid := '00000000-0000-4000-8000-000000000002';
+--   expected_original_id constant uuid := '00000000-0000-4000-8000-000000000008';
+--   j public.generation_jobs%rowtype; c public.comics%rowtype; a public.media_assets%rowtype;
+--   audit_key constant text := 'phase_4_2_4_reconciliation'; complete boolean;
+-- begin
+--   -- Same lock order as production; account lock below coordinates app credit writes.
+--   select * into c from public.comics where id=expected_comic and owner_id=expected_owner for update;
+--   if not found then raise exception 'reconciliation_comic_mismatch'; end if;
+--   select * into j from public.generation_jobs where id=expected_job_id and requested_by=expected_owner and comic_id=c.id for update;
+--   if not found or j.job_type<>'panel_regeneration' or j.target_panel_id is distinct from expected_panel_id
+--     or j.estimated_credits is distinct from 2 or j.actual_credits is distinct from 2
+--     or j.provider_metadata->>'original_asset_id' is distinct from expected_original_id::text
+--     or j.provider_metadata->'generated_assets' is distinct from jsonb_build_object(expected_panel_id::text,expected_asset_id::text)
+--     then raise exception 'reconciliation_job_mismatch'; end if;
+--   if exists(select 1 from public.generation_jobs where comic_id=c.id and id<>expected_job_id and status in ('queued','processing'))
+--     then raise exception 'conflicting_active_job'; end if;
+--   -- The parent lock serializes all app generation starts for this comic.
+--   perform 1 from public.comic_pages where comic_id=c.id for update;
+--   perform cp.id from public.comic_panels cp join public.comic_pages pg on pg.id=cp.page_id where pg.comic_id=c.id for update of cp;
+--   if not exists(select 1 from public.comic_panels cp join public.comic_pages pg on pg.id=cp.page_id
+--     where cp.id=expected_panel_id and cp.page_id='00000000-0000-4000-8000-000000000003'::uuid
+--       and pg.comic_id=c.id and cp.generation_status='completed' and cp.image_asset_id=expected_asset_id)
+--     then raise exception 'reconciliation_panel_mismatch'; end if;
+--   select * into a from public.media_assets where id=expected_asset_id and owner_id=c.owner_id and comic_id=c.id for share;
+--   if not found or a.asset_type is distinct from 'panel_artwork'::public.asset_type or a.bucket_name is distinct from 'comic-assets' or a.mime_type is distinct from 'image/png'
+--     or a.width is distinct from 1024 or a.height is distinct from 1024 or a.file_size_bytes is distinct from 2232502
+--     or a.storage_path is distinct from c.owner_id::text||'/'||c.id::text||'/panel_artwork/'||expected_asset_id::text||'.png'
+--     then raise exception 'reconciliation_asset_mismatch'; end if;
+--   if not exists(select 1 from public.media_assets old where old.id=expected_original_id and old.owner_id=c.owner_id and old.comic_id=c.id and old.asset_type='panel_artwork'
+--     and exists(select 1 from storage.objects o where o.bucket_id=old.bucket_name and o.name=old.storage_path))
+--     then raise exception 'original_asset_missing'; end if;
+--   -- Object ownership may be NULL when uploaded using service-role credentials.
+--   -- In that case ownership is established by media_assets and exact owner-scoped path.
+--   perform 1 from storage.objects o where o.bucket_id=a.bucket_name and o.name=a.storage_path
+--     and coalesce(to_jsonb(o)->>'owner_id',to_jsonb(o)->>'owner',c.owner_id::text)=c.owner_id::text
+--     and o.metadata->>'mimetype'='image/png' and (o.metadata->>'size')::bigint=a.file_size_bytes for share;
+--   if not found then raise exception 'storage_object_or_metadata_unverified'; end if;
+--   perform 1 from public.credit_accounts where user_id=c.owner_id for update;
+--   if not found then raise exception 'credit_account_missing'; end if;
+--   perform 1 from public.credit_transactions where generation_job_id=expected_job_id for share;
+--   if (select count(*) from public.credit_transactions where generation_job_id=expected_job_id)<>3
+--     or not exists(select 1 from public.credit_transactions where generation_job_id=expected_job_id and user_id=c.owner_id and transaction_type='reservation' and amount=-2 and idempotency_key='ai-reserve:'||expected_job_id)
+--     or not exists(select 1 from public.credit_transactions where generation_job_id=expected_job_id and user_id=c.owner_id and transaction_type='refund' and amount=2 and idempotency_key='ai-release:'||expected_job_id)
+--     or not exists(select 1 from public.credit_transactions where generation_job_id=expected_job_id and user_id=c.owner_id and transaction_type='usage' and amount=-2 and idempotency_key='ai-usage:'||expected_job_id)
+--     or (select sum(amount) from public.credit_transactions where generation_job_id=expected_job_id)<>-2
+--     then raise exception 'reconciliation_credit_mismatch'; end if;
+--   -- Require exactly the complete configured shape, not just the replacement image.
+--   select c.page_count between 1 and 5 and cardinality(c.panels_per_page)=c.page_count
+--     and array_lower(c.panels_per_page,1)=1
+--     and not exists(select 1 from unnest(c.panels_per_page) n where n is null or n not between 2 and 6)
+--     and (select count(*) from public.comic_pages where comic_id=c.id)=c.page_count
+--     and (select count(distinct page_number) from public.comic_pages where comic_id=c.id)=c.page_count
+--     and not exists(select 1 from public.comic_pages pg where pg.comic_id=c.id and (
+--       pg.page_number not between 1 and c.page_count
+--       or (select count(*) from public.comic_panels cp where cp.page_id=pg.id)<>c.panels_per_page[pg.page_number]
+--       or (select count(distinct panel_number) from public.comic_panels cp where cp.page_id=pg.id)<>c.panels_per_page[pg.page_number]
+--       or exists(select 1 from public.comic_panels cp left join public.media_assets ma on ma.id=cp.image_asset_id
+--         where cp.page_id=pg.id and (cp.panel_number not between 1 and c.panels_per_page[pg.page_number]
+--           or cp.generation_status is distinct from 'completed'::public.panel_status
+--           or ma.id is null or ma.owner_id is distinct from c.owner_id or ma.comic_id is distinct from c.id
+--           or ma.asset_type is distinct from 'panel_artwork'::public.asset_type or ma.bucket_name is distinct from 'comic-assets'))
+--     )) into complete;
+--   if complete is distinct from true or c.status is distinct from 'completed'::public.comic_status then raise exception 'parent_comic_not_complete'; end if;
+--   if j.provider_metadata ? audit_key then
+--     if j.status='completed' and j.stage='completed' and j.progress=100 and j.error_message is null and j.completed_at is not null then
+--       raise notice 'Already reconciled; no changes'; return;
+--     end if;
+--     raise exception 'existing_reconciliation_conflict';
+--   end if;
+--   if j.status is distinct from 'failed'::public.comic_status or j.stage is distinct from 'failed'::public.generation_stage or j.progress is distinct from 90 or j.completed_at is null
+--     or j.error_message is distinct from 'Generation database operation failed. Apply the Phase 4.1 migration and check server configuration.'
+--     then raise exception 'unexpected_original_job_state'; end if;
+--   update public.generation_jobs set status='completed',stage='completed',progress=100,error_message=null,
+--     provider_metadata=provider_metadata || jsonb_build_object(audit_key,jsonb_build_object(
+--       'at',now(),'reason','Verified persisted replacement and already-settled credits; terminal status correction only',
+--       'original_state',jsonb_build_object('status',j.status,'stage',j.stage,'progress',j.progress,'error_message',j.error_message,
+--         'completed_at',j.completed_at,'actual_credits',j.actual_credits))),
+--     completed_at=j.completed_at -- Preserve the original settlement timestamp; audit records repair time.
+--     where id=expected_job_id;
+-- end $$;
+-- commit;
+-- -- After commit: select id,status,stage,progress,actual_credits,error_message,completed_at,
+-- -- provider_metadata->'phase_4_2_4_reconciliation' as audit from public.generation_jobs
+-- -- where id='00000000-0000-4000-8000-000000000004';

@@ -1,0 +1,93 @@
+-- NON-EXECUTABLE DOCUMENTATION EXAMPLE. ALL LINES ARE SQL COMMENTS.
+-- Synthetic identifiers only. Not a migration; never run as deployment.
+-- Original incident evidence is retained privately, outside the distribution.
+-- -- MANUAL ONLY. NOT a deployment migration. Stop all backend workers first.
+-- -- Owner must inspect the PNG and confirm it came from this exact failed request.
+-- -- There is NO automatic provenance link: generated_assets was never written.
+-- -- Set the three confirmation fields below only after reviewing local provider/job
+-- -- logs and asset timestamps. No provider request, settlement or file deletion.
+-- begin;
+-- do $$
+-- declare
+--   owner_confirmation text := '<OWNER_CONFIRMATION_REQUIRED>';
+--
+--   operator_name text := '<EXAMPLE_OPERATOR>';
+--
+--   evidence_note text := '<SYNTHETIC_EVIDENCE_DESCRIPTION>';
+--   jid constant uuid := '00000000-0000-4000-8000-000000000005';
+--   uid constant uuid := '00000000-0000-4000-8000-000000000006';
+--   cid constant uuid := '00000000-0000-4000-8000-000000000010';
+--   pid constant uuid := '00000000-0000-4000-8000-00000000000b';
+--   aid constant uuid := '00000000-0000-4000-8000-00000000000c';
+--   old_id constant uuid := '00000000-0000-4000-8000-000000000002';
+--   audit_key constant text := 'phase_4_2_5_manual_artwork_recovery';
+--   j public.generation_jobs%rowtype; a public.media_assets%rowtype;
+--   before_panel jsonb; after_panel jsonb;
+-- begin
+--   if owner_confirmation is distinct from '<OWNER_CONFIRMATION_REQUIRED>'
+--     or length(btrim(coalesce(operator_name,'')))<3 or length(btrim(coalesce(evidence_note,'')))<20
+--     then raise exception 'owner_provenance_confirmation_required'; end if;
+--   perform 1 from public.comics where id=cid and owner_id=uid for update;
+--   if not found then raise exception 'comic_owner_mismatch'; end if;
+--   select * into j from public.generation_jobs where id=jid and comic_id=cid and requested_by=uid for update;
+--   if not found then raise exception 'job_owner_mismatch'; end if;
+--   -- Reject repeats before doing any writes; never rewrite the historical settlement.
+--   if j.provider_metadata ? audit_key then raise exception 'already_recovered_no_changes'; end if;
+--   if j.job_type is distinct from 'panel_regeneration'::public.generation_job_type
+--     or j.target_panel_id is distinct from pid or j.status is distinct from 'failed'::public.comic_status
+--     or j.stage is distinct from 'failed'::public.generation_stage or j.progress is distinct from 20
+--     or j.estimated_credits is distinct from 2 or j.actual_credits is distinct from 0 or j.completed_at is null
+--     or j.provider_metadata->>'original_asset_id' is distinct from old_id::text
+--     or coalesce(j.provider_metadata->'generated_assets','{}'::jsonb)<>'{}'::jsonb
+--     then raise exception 'unexpected_failed_job_state'; end if;
+--   if exists(select 1 from public.generation_jobs where comic_id=cid and id<>jid
+--     and (status in ('queued','processing') or created_at>=j.created_at))
+--     then raise exception 'active_or_newer_conflicting_job'; end if;
+--   perform cp.id from public.comic_panels cp join public.comic_pages pg on pg.id=cp.page_id
+--     where cp.id=pid and pg.comic_id=cid and cp.panel_number=2
+--       and cp.image_asset_id=old_id and cp.generation_status='completed' for update of cp;
+--   if not found then raise exception 'previous_panel_pointer_changed'; end if;
+--   select to_jsonb(cp) into before_panel from public.comic_panels cp where cp.id=pid;
+--   select * into a from public.media_assets where id=aid and owner_id=uid and comic_id=cid for share;
+--   if not found or a.asset_type is distinct from 'panel_artwork'::public.asset_type
+--     or a.bucket_name is distinct from 'comic-assets' or a.mime_type is distinct from 'image/png'
+--     or a.width is distinct from 1024 or a.height is distinct from 1024 or a.file_size_bytes is distinct from 2258234
+--     or a.storage_path is distinct from uid::text||'/'||cid::text||'/panel_artwork/'||aid::text||'.png'
+--     or a.created_at<j.created_at or a.created_at>j.completed_at
+--     then raise exception 'asset_metadata_or_time_window_mismatch'; end if;
+--   perform 1 from storage.objects o where o.bucket_id=a.bucket_name and o.name=a.storage_path
+--     and coalesce(to_jsonb(o)->>'owner_id',to_jsonb(o)->>'owner',uid::text)=uid::text
+--     and o.metadata->>'mimetype'='image/png' and (o.metadata->>'size')::bigint=a.file_size_bytes for share;
+--   if not found then raise exception 'replacement_storage_unverified'; end if;
+--   if exists(select 1 from public.comic_panels where image_asset_id=aid)
+--     or exists(select 1 from public.generation_jobs gj where gj.id<>jid
+--       and coalesce(gj.provider_metadata->'generated_assets','{}'::jsonb) @> jsonb_build_object(pid::text,aid::text))
+--     then raise exception 'replacement_already_associated'; end if;
+--   if not exists(select 1 from public.media_assets old where old.id=old_id and old.owner_id=uid and old.comic_id=cid
+--     and old.asset_type='panel_artwork' and exists(select 1 from storage.objects o where o.bucket_id=old.bucket_name and o.name=old.storage_path))
+--     then raise exception 'previous_artwork_missing'; end if;
+--   perform 1 from public.credit_accounts where user_id=uid and balance=<EXPECTED_TEST_BALANCE> for update;
+--   if not found then raise exception 'expected_recorded_balance_mismatch'; end if;
+--   perform 1 from public.credit_transactions where generation_job_id=jid for share;
+--   if (select count(*) from public.credit_transactions where generation_job_id=jid)<>2
+--     or not exists(select 1 from public.credit_transactions where generation_job_id=jid and user_id=uid
+--       and transaction_type='reservation' and amount=-2 and idempotency_key='ai-reserve:'||jid)
+--     or not exists(select 1 from public.credit_transactions where generation_job_id=jid and user_id=uid
+--       and transaction_type='refund' and amount=2 and idempotency_key='ai-release:'||jid)
+--     then raise exception 'original_credit_settlement_mismatch'; end if;
+--   update public.comic_panels set image_asset_id=aid where id=pid;
+--   select to_jsonb(cp) into after_panel from public.comic_panels cp where cp.id=pid;
+--   if (before_panel-'image_asset_id'-'updated_at') is distinct from (after_panel-'image_asset_id'-'updated_at')
+--     then raise exception 'unrelated_panel_content_changed'; end if;
+--   -- Existing job metadata is the smallest available audit destination. Historical
+--   -- failed status/stage/progress/error/credits/completed_at/generated_assets remain.
+--   update public.generation_jobs set provider_metadata=provider_metadata || jsonb_build_object(audit_key,jsonb_build_object(
+--     'at',now(),'operator',operator_name,'database_operator',session_user,'owner_confirmation',owner_confirmation,
+--     'evidence',evidence_note,'provenance','Owner attested; timestamps alone do not prove request provenance',
+--     'previous_asset_id',old_id,'replacement_asset_id',aid,'panel_id',pid,
+--     'historical_state',jsonb_build_object('status',j.status,'stage',j.stage,'progress',j.progress,
+--       'error_message',j.error_message,'actual_credits',j.actual_credits,'completed_at',j.completed_at),
+--     'billing_exception','One-time development recovery of already-paid provider output; zero additional application credits; not normal billing policy',
+--     'retained_balance',<EXPECTED_TEST_BALANCE>)) where id=jid;
+-- end $$;
+-- commit;
